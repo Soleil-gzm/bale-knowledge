@@ -11,6 +11,8 @@ from dotenv import load_dotenv
 from flask import Blueprint, jsonify, request
 from werkzeug.utils import secure_filename
 
+from .domain.errors import KnowledgeError
+
 if TYPE_CHECKING:
     from .composition import ServiceContainer
 
@@ -117,7 +119,7 @@ def upload_file():
 
 @vector_bp.route('/query', methods=['POST'])
 def query_documents():
-    """查询文档"""
+    """检索并生成回答；失败返回显式错误，不伪装成成功答案。"""
 
     if not services:
         return jsonify({
@@ -125,40 +127,48 @@ def query_documents():
             'message': '向量系统未初始化'
         }), 400
 
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or 'question' not in data or 'collection_name' not in data:
+        return jsonify({
+            'success': False,
+            'message': '请提供 question 和 collection_name 参数'
+        }), 400
+
+    question = data['question']
+    collection_name = data['collection_name']
+    k = data.get('k', 5)  # 返回结果数量
+
     try:
-        data = request.get_json()
-        if not data or 'question' not in data or 'collection_name' not in data:
-            return jsonify({
-                'success': False,
-                'message': '请提供 question 和 collection_name 参数'
-            }), 400
-
-        question = data['question']
-        collection_name = data['collection_name']
-        k = data.get('k', 5)  # 返回结果数量
-
-        # 执行查询
         result = services.generation.answer(
             question,
             top_k=k,
             namespace=collection_name,
             filter_expression=data.get('filter_expression'),
         )
-
-        return jsonify({
-            'success': True,
-            'question': question,
-            'answer': result.answer,
-            'question_type': result.question_type,
-            'sources': [serialize_hit(hit) for hit in result.sources]
-        })
-
-    except Exception as e:
-        logger.error(f"查询API错误: {str(e)}")
+    except KnowledgeError as exc:
+        # 领域异常带类别码与安全文案；真实原因只在 cause/日志里。
+        logger.error("查询失败 [%s]: %r", exc.code, exc.cause)
         return jsonify({
             'success': False,
-            'message': f'查询失败: {str(e)}'
+            'error': exc.code,
+            'message': str(exc),
         }), 500
+    except Exception:
+        # 未预期异常不回显 str(exc)，避免泄漏内部细节。
+        logger.exception("查询API未预期异常")
+        return jsonify({
+            'success': False,
+            'error': KnowledgeError.code,
+            'message': KnowledgeError.public_message,
+        }), 500
+
+    return jsonify({
+        'success': True,
+        'question': question,
+        'answer': result.answer,
+        'question_type': result.question_type,
+        'sources': [serialize_hit(hit) for hit in result.sources]
+    })
 
 
 @vector_bp.route('/search', methods=['POST'])

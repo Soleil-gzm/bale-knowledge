@@ -294,10 +294,12 @@ const sendMessage = async () => {
       })
     }
   } catch (error) {
-     messages.value.push({
-        role: 'assistant',
-        content: '网络错误或服务不可用，请检查后端服务是否启动。'
-      })
+    const message = error.response?.data?.message
+      || '网络错误或服务不可用，请检查后端服务是否启动。'
+    messages.value.push({
+      role: 'assistant',
+      content: message
+    })
   } finally {
     thinking.value = false
     scrollToBottom()
