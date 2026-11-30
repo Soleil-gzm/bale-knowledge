@@ -10,9 +10,10 @@
 
 | 路径 | 用途 |
 |---|---|
-| `fixtures/golden_set.json` | 合成语料（14 块）+ 标注问题（20 条，五类），非业务数据 |
+| `fixtures/golden_set.json` | 合成语料（49 块）+ 标注问题（42 条，五类），非业务数据 |
 | `dataset.py` | 数据加载与引用完整性校验 |
 | `metrics.py` | Recall@k / Precision@k / MRR / nDCG@k 纯函数 |
+| `policies.py` | 拒答策略对比（不拒答 / 仅阈值 / 阈值+低分底线），复用生产判定函数 |
 | `backends.py` | 可插拔检索后端：离线词法 baseline、milvus-lite + ollama、网络版 Milvus、词法 + 向量 RRF 融合（仅评测） |
 | `runner.py` | 执行器：阈值扫描、报告渲染、命令行入口 |
 | `reports/` | 运行产出的报告（当前基线结果） |
@@ -26,13 +27,15 @@
 # 离线词法 baseline：不需要 Milvus、不需要网络
 # 词法分数偏低，用细粒度阈值扫描才有区分度
 conda run -n multi-turn-task-agent python -m eval.runner \
-  --thresholds 0,0.05,0.1,0.15,0.2 \
+  --backend lexical --thresholds 0.0,0.1,0.2,0.3 \
   --out eval/reports/lexical-baseline.md
 
 # 真实向量检索：milvus-lite 本地库 + 本地 ollama embedding（无需下载模型）
 # 要求 ollama 服务含 qwen3-embedding:0.6b，可用 --ollama-model 覆盖
 conda run -n multi-turn-task-agent python -m eval.runner \
-  --backend ollama --thresholds 0,0.2,0.3,0.4,0.5,0.6,0.7,0.8 \
+  --backend ollama --db-path eval/.milvus-db/eval.db \
+  --thresholds 0.3,0.4,0.5,0.55,0.6,0.65,0.7 \
+  --policy-threshold 0.5 --abstain-floors 0.55,0.6,0.65,0.7 \
   --out eval/reports/ollama-baseline.md
 
 # 网络版 Milvus（需自行启动服务并配置 Embedding Provider）
@@ -43,7 +46,7 @@ conda run -n multi-turn-task-agent python -m eval.runner \
 # 词法 + 向量 RRF 融合（仅评测侧实验，生产组合根未引用）
 conda run -n multi-turn-task-agent python -m eval.runner \
   --backend hybrid --db-path eval/.milvus-db/cmp-hybrid.db \
-  --thresholds 0,0.2,0.3,0.4,0.5,0.6,0.7,0.8,0.9 \
+  --thresholds 0.5,0.6,0.7,0.8,0.9,0.95 \
   --out eval/reports/hybrid-baseline.md
 ```
 
@@ -53,7 +56,7 @@ conda run -n multi-turn-task-agent python -m eval.runner \
 
 项目原始地基来自教程，默认走 DashScope（需 API Key）并在失败时回退到 HuggingFace Embeddings（需从 `huggingface.co` 下载模型）。国内网络下这两条路径都不可靠。`ollama` 后端走本地服务与已拉取的模型（默认 `qwen3-embedding:0.6b`，1024 维），全程无外部网络、无 torch 依赖，适合本地开发与评测。若需容器化，ollama 服务按现有 harness 的 Docker 方式部署。
 
-常用参数：`--backend`（`lexical` / `ollama` / `milvus` / `hybrid`）、`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`、`--dataset`、`--out`。
+常用参数：`--backend`（`lexical` / `ollama` / `milvus` / `hybrid`）、`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`、`--policy-threshold`（策略对比所用固定阈值，默认 0.5）、`--abstain-floors`（低分底线候选，留空则不输出策略对比）、`--dataset`、`--out`。
 
 ## 指标口径
 
@@ -71,13 +74,16 @@ conda run -n multi-turn-task-agent python -m eval.runner \
 
 ## 数据集设计
 
-20 条问题分五类：
+42 条问题分五类（语料 49 块，平均块长 87 字）：
 
-- `factual`（6 条）：单一文档内的明确事实；
-- `identifier`（3 条）：错误码、ADR 编号、提交格式等需精确匹配的内容；
-- `comparison`（3 条）：答案分散在多个块，需同时召回；
-- `paraphrase`（4 条）：不复用文档原词，考察语义泛化；
-- `unanswerable`（4 条）：知识库内无答案，考察拒答。
+- `factual`（12 条）：单一文档内的明确事实；
+- `identifier`（7 条）：错误码、ADR 编号、提交格式等需精确匹配的内容；
+- `comparison`（7 条）：答案分散在多个块，需同时召回；
+- `paraphrase`（8 条）：不复用文档原词，考察语义泛化；
+- `unanswerable`（8 条）：知识库内无答案，考察拒答。
+
+问题措辞与语料文本独立书写，避免评测泄漏；`unanswerable` 用的是同一领域内
+「听起来该有答案」的问题（节点数、桶名、预算、轮值表），才测得出误答。
 
 语料是 synthetic fixture，仅用于回归测试，不代表真实业务知识。
 
@@ -85,41 +91,50 @@ conda run -n multi-turn-task-agent python -m eval.runner \
 
 ### 词法 baseline（`reports/lexical-baseline.md`）
 
-词法分数普遍低于 0.2，默认阈值 0.5 会过滤掉几乎所有结果；`paraphrase` 类明显弱于 `factual` 类。**只作为回归基线**，不代表真实向量召回质量。
+49 块语料下词法分数普遍低于 0.2：阈值 0.00 时 Recall@5 = 0.941，抬到 0.10 掉到 0.618，0.20 只剩 0.353。**只作为回归基线**——它的高召回建立在「几乎不过滤」之上，不代表真实向量质量。
 
 ### 真实向量基线（`reports/ollama-baseline.md`）
 
-milvus-lite + `qwen3-embedding:0.6b` 跑同一份 14 块语料 / 20 条问题：
-
 | 阈值 | Recall@5 | MRR@5 | 拒答准确率 |
 |---|---|---|---|
-| 0.00 | 1.000 | 1.000 | 0.800 |
-| 0.40 | 0.938 | 0.938 | 0.900 |
-| 0.50 | 0.938 | 0.938 | 0.950 |
-| 0.70 | 0.500 | 0.562 | 1.000 |
+| 0.30 | 0.912 | 0.819 | 0.810 |
+| 0.40 | 0.882 | 0.809 | 0.857 |
+| 0.50 | 0.882 | 0.809 | **0.952** |
+| 0.60 | 0.824 | 0.779 | 0.905 |
+| 0.70 | 0.412 | 0.456 | 0.595 |
 
-结论：**默认阈值 0.5 在真实向量检索下是合理的** — 保持 0.938 召回的同时把超纲问题全部拒答（拒答准确率 0.95）。这与词法 baseline 的结论相反，印证了"阈值必须与后端分数分布绑定"。0.7 以上虽然拒答完美，但召回腰斩，不可取。
+结论：**阈值 0.50 仍是拒答准确率最高点（0.952），同时保持 0.882 召回**。降到 0.30 只多 0.03 召回，拒答准确率掉到 0.810；升到 0.65 以上拒答变好但召回腰斩。与词法 baseline 的「阈值 0 最好」相反，再次印证阈值必须绑定后端分数分布。
 
-注意：召回/排序指标只统计 16 条可回答问题；`Precision@5 = 0.238` 是因为多数问题的相关块只有 1 个，而 k=5 固定除以 5，属正常现象。
+注意：召回/排序指标只统计 34 条可回答问题；`Precision@5 ≈ 0.21` 是因为多数问题的相关块只有 1 个，而 k=5 固定除以 5，属正常现象。
 
 ### 混合召回实验（`reports/hybrid-baseline.md`、`reports/hybrid-comparison.md`）
 
-同一份数据集上追加词法 + 向量 RRF 融合，三后端对比：
-
 | 后端 | 可用阈值 | Recall@5 | MRR | nDCG@5 | 拒答准确率 |
 |---|---|---|---|---|---|
-| 词法 TF-IDF | 0.00 | 1.000 | 0.958 | 0.964 | 0.900 |
-| 单路向量（ollama） | 0.50 | 0.938 | 0.938 | 0.938 | **0.950** |
-| 混合 RRF | 较宽区间 | **1.000** | **1.000** | **1.000** | 0.900 |
+| 词法 TF-IDF | 0.00 | 0.941 | 0.897 | 0.895 | 0.810 |
+| 单路向量（ollama） | 0.50 | 0.882 | 0.809 | 0.822 | **0.952** |
+| 混合 RRF | 0.50–0.90 | **0.956** | **0.861** | **0.882** | 0.833 |
 
-**阈值数值不可横向比较**：词法路是 TF-IDF 余弦分（普遍 < 0.2），单路向量是 COSINE 相似度，RRF 路是归一化排名分，三者分布不同，同一个 0.5 表达的保守程度完全不同。
+**阈值数值不可横向比较**：词法路是 TF-IDF 余弦分，单路向量是 COSINE 相似度，RRF 路是归一化排名分，三者分布不同，同一个 0.5 表达的保守程度完全不同。
 
 结论：
 
-- 混合召回**对阈值更稳健**：单路向量在 0.70 时 Recall@5 从 0.938 掉到 0.500，RRF 路在较宽区间保持全 1.000。
-- 但**拒答没有变好**：RRF 最好只有 0.900，低于单路向量的 0.950。两路都给出弱相关块时，排名累加反而把它们保住了；「知道什么时候不答」需要独立的低分拒答策略，不是融合能解决的。
-- **小样本有天花板效应**：14 块语料、`candidate_k=20` 接近全库，任何不过度过滤的后端都容易拿到 Recall@5 = 1.000。本实验能支持「阈值稳健性」结论，**不能**证明「真实语料上召回更优」。
-- 因此 `HybridVectorStore` 与 `rrf_fuse()` 只存在于 `eval/backends.py`，生产组合根未引用，网页与 MCP / harness 工具行为不变；按「验证有效才上生产」的约定，本轮不做生产上移。推进前置条件是扩充语料与标注、为 RRF 分数单独定义阈值口径、补齐低分拒答策略。
+- 语料从 14 块扩到 49 块后**天花板消失**，混合召回第一次出现可测的召回提升（+0.074），可用阈值区间也更宽（0.50–0.90 稳定在 0.956）。
+- 但**拒答没有变好**：RRF 最好 0.857，低于单路向量的 0.952。两路各自给出弱相关块、排名累加后反而保住它们。
+- 因此 `HybridVectorStore` 与 `rrf_fuse()` 只存在于 `eval/backends.py`，生产组合根未引用；按「验证有效才上生产」的约定**不做生产上移**。推进前置条件：先解决拒答判据（rerank 或忠实度核验）、为 RRF 分数单列阈值口径。
+
+### 拒答策略实验（`reports/abstain-policy.md`）
+
+固定阈值 0.50，对比「不拒答 / 仅阈值 / 阈值 + top1 低分底线」：
+
+| 策略 | 可回答被作答 | 超纲被拒答 | 拒答准确率 |
+|---|---|---|---|
+| 不拒答（基线） | 1.000 | 0.000 | 0.810 |
+| 仅相似度阈值（当前） | 1.000 | 0.750 | **0.952** |
+| 阈值 + top1≥0.55 | 0.971 | 0.750 | 0.929 |
+| 阈值 + top1≥0.60 | 0.941 | 0.750 | 0.905 |
+
+**低分底线在这份语料上没有收益**：漏出去的 2 条超纲问题 top1 为 0.635 / 0.659，而漏召的可回答问题 top1 高达 0.698，两个区间重叠——分数分不清「像不像」和「能不能答」。因此 `ABSTAIN_MIN_SCORE` 默认留空（关闭），能力保留以便换语料或换模型后复验；判定逻辑 `should_abstain()` 由生产与评测共用。
 
 ## 扩展数据集
 
