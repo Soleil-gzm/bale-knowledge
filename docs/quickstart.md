@@ -250,6 +250,8 @@ npm ci
 npm run dev
 ```
 
+`node_modules` 不能跨平台复用：若依赖是在 Linux/macOS（或 WSL）中安装的，换到 Windows 后需重新执行 `npm ci`，详见[常见问题排查](#前端构建报错找不到-vite或缺少-rollup--esbuild-原生包)。
+
 Vite 默认地址通常为 `http://localhost:5173`。前端当前将 API 地址固定为 `http://localhost:5000/api/vector`，并通过 Flask-Cors 跨域访问，不依赖 Vite 代理。
 
 如果修改了后端地址或端口，需要同步调整 `frontend/src/components/RagChat.vue` 中的 `API_BASE`。
@@ -325,6 +327,20 @@ npm run build
 - 确认 Flask 正在 `localhost:5000` 监听。
 - 检查浏览器控制台中的 CORS 或网络错误。
 - 若使用其他地址，修改前端 `API_BASE`，不要只调整 Vite 端口。
+
+### 前端构建报错：找不到 vite，或缺少 rollup / esbuild 原生包
+
+- 症状：`'vite' 不是内部或外部命令`；`Cannot find module '@rollup/rollup-win32-x64-msvc'`；`You installed esbuild for another platform than the one you're currently using`。
+- 原因：`node_modules` 跨平台不可复用。在 Linux、macOS 或 WSL 里安装的依赖，到 Windows 上既缺少 `.cmd` 命令 shim，也缺少 `win32-x64` 原生二进制；反之亦然。
+- 处理：删除 `frontend/node_modules`，在当前机器上重新安装：
+
+  ```bash
+  cd frontend
+  npm ci
+  ```
+
+  `npm ci` 按 `package-lock.json` 严格重装，不会修改 lock 文件；国内网络可加 `--registry=https://registry.npmmirror.com`。不需要额外安装新依赖，也不涉及 Python 的 conda 环境。
+- `node_modules/` 与 `dist/` 都在 `.gitignore` 中，重装和重建不会产生需要提交的变更。
 
 ### 端口被占用
 
