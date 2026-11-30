@@ -2,7 +2,7 @@
 
 Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检索问答项目。它支持文档上传、文本切分、向量化、相似度检索、带参考来源的生成回答，并提供可脱离 Web 框架使用的检索契约和应用服务。
 
-当前版本已完成地基修复（多集合并发隔离、块/文档级引用坐标、结构化 `filters` 等值过滤）、golden set 评测框架与本地 ollama 真实向量基线、默认本地 ollama Embedding（可选 DashScope）、生成失败的显式错误契约，以及与上游 Agent harness 的内置只读工具 + 只读 MCP server 双路径集成。近期补齐了一组健壮性细节：`top_k` 边界校验、`max_results` 真正生效、入库失败显式化、阈值可配置、问题标签启发式分类、严格依据参考资料作答的提示词，以及五个 HTTP 端点统一的错误响应去敏（不回显上游异常细节）。评测集已从 14 块/20 条扩到 49 块/42 条，并完成四组对照实验：词法 + 向量 RRF 融合（扩容后可测 +0.074 召回，但拒答准确率下降，暂不上移生产）、检索层低分拒答策略（分数区间重叠导致无收益，默认关闭）、Qwen3-Reranker 交叉编码器重排（MRR/nDCG 各 +0.06，拒答只算边际改善，同样未上移生产）、查询改写（LLM 在线改写救回 2 条口语化漏召但抬高整体分数、拒答失效；doc2query 索引扩展 MRR +0.059 且拒答仅 -0.023，为唯一净收益为正的方案；四组配置均未上移生产）。项目仍采用同步文档入库和单路向量检索，适合本地开发、协议集成和小规模知识库实验。
+当前版本已完成地基修复（多集合并发隔离、块/文档级引用坐标、结构化 `filters` 等值过滤）、golden set 评测框架与本地 ollama 真实向量基线、默认本地 ollama Embedding（可选 DashScope）、生成失败的显式错误契约，以及与上游 Agent harness 的内置只读工具 + 只读 MCP server 双路径集成。近期补齐了一组健壮性细节：`top_k` 边界校验（默认值统一由 `backend/domain/constants.py` 提供）、`max_results` 截断口径明确（默认等于 `MAX_TOP_K`，默认配置下不额外截断，显式调小才生效）、入库失败显式化、阈值可配置、问题标签启发式分类、严格依据参考资料作答的提示词，以及五个 HTTP 端点统一的错误响应去敏（不回显上游异常细节）。评测集已从 14 块/20 条扩到 49 块/42 条，并完成四组对照实验：词法 + 向量 RRF 融合（扩容后可测 +0.074 召回，但拒答准确率下降，暂不上移生产）、检索层低分拒答策略（分数区间重叠导致无收益，默认关闭）、Qwen3-Reranker 交叉编码器重排（MRR/nDCG 各 +0.06，拒答只算边际改善，同样未上移生产）、查询改写（LLM 在线改写救回 2 条口语化漏召但抬高整体分数、拒答失效；doc2query 索引扩展 MRR +0.059 且拒答仅 -0.023，为唯一净收益为正的方案；四组配置均未上移生产）。项目仍采用同步文档入库和单路向量检索，适合本地开发、协议集成和小规模知识库实验。
 
 ## 文档
 
@@ -22,7 +22,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检�
 - **结构化过滤**：`RetrievalService` 支持等值 `filters`，翻译为带字段白名单与值转义的 Milvus 表达式（HTTP 接口暂未暴露，仅 Python 服务调用方可直接使用）。
 - **生成问答**：通过 OpenAI-compatible API 生成回答，同时返回检索内容、元数据和分数。
 - **独立检索契约**：`Retriever.search()` 和 `SearchHit` 不依赖 Flask、Milvus 或 LangChain，可供其他 Python 调用方使用。
-- **只读 MCP server**：`python -m backend.mcp_server` 暴露单一 `search_knowledge` 工具，同一份检索服务可被任意 MCP 客户端复用；不暴露生成、上传与清空集合。
+- **只读 MCP server**：`python -m backend.mcp_server` 暴露单一 `search_knowledge` 工具，同一份检索服务可被任意 MCP 客户端复用；不暴露生成、上传与删除集合。
 - **服务化分层**：Ingestion、Retrieval、Generation 和 Collection Service 与外部 SDK 适配器分离。
 - **可测试性**：提供 `FakeRetriever`、共享异步契约测试、Service 测试和 Flask API 回归测试。
 - **Vue 界面**：提供文档上传、集合选择、问答和参考来源展示。

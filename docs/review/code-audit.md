@@ -11,7 +11,7 @@
 - 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
   ```
   conda run -n multi-turn-task-agent python -m pytest -q
-  # 234 passed, 1 skipped（1 条 langchain-community 停用警告）
+  # 239 passed, 1 skipped（1 条 langchain-community 停用警告）
   ```
   `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
 - 范围约定：本项目定位为功能闭环、可展示的原型；认证、多租户、ACL、异步 Worker、对象存储、容器化与 CI 等生产化能力暂缓，因此 P2-1 / P2-5 / P2-8 不做。
@@ -26,7 +26,7 @@
 | P0-3 | 已消解 | 移除 HuggingFace 静默回退，`_init_embeddings` 改为失败直接抛错；默认本地 ollama（1024 维）、可选 DashScope，维度不匹配风险随回退路径删除而消解 |
 | P1-2 | 已修复 | 生成/检索失败改为领域异常显式传播；五个 HTTP 端点统一返回 `success: false` + 500 + `error` 码 + 固定安全文案，未预期异常不回显 `str(exc)`；`database_info.error` 也改为固定文案；新增全端点失败契约测试 |
 | P2-2 | 已修复 | `k` 在 HTTP 与 MCP 入口统一校验为 `1`–`20` 的整数，非整数或越界返回 400 |
-| P2-3 | 已修复 | `max_results` 在 `RetrievalService.search_sync` 中真正截断，评测侧显式放开候选数 |
+| P2-3 | 已修复 | `max_results` 在 `RetrievalService.search_sync` 中真正截断；默认 20 与 `MAX_TOP_K` 一致，默认配置下为恒等操作，只有显式调小或评测侧放开候选数时才生效 |
 | P2-4 | 已修复 | `classify_question()` 改为措辞启发式标签，只作展示，不参与检索决策 |
 | P2-6 | 已修复 | 加载/切分/Embedding/写入失败抛 `IngestionError`：`IngestionService.ingest_file` 包装 `store.add` 的底层 SDK 异常（`KnowledgeError` 原样透传），不再吞异常返回空结果或原文；HTTP 层统一返回 `error: ingestion_failed` |
 | P2-7 | 已修复 | 阈值可通过 `SIMILARITY_THRESHOLD` 配置（默认 0.5），非法值回退默认 |
@@ -87,7 +87,7 @@
 |---|---|---|---|
 | P2-1 | `collection_name` 未校验直接作为 Milvus 集合名，叠加无认证的 `clear_collection` | 暂缓（生产化） | `api_integration.py` |
 | P2-2 | `k` 来自 JSON 无范围校验，负值/超大值透传 Milvus | 已修复 | `api_integration.py` |
-| P2-3 | `max_results=10` 定义后从未用于结果截断 | 已修复 | `services/retrieval.py` |
+| P2-3 | `max_results=10` 定义后从未用于结果截断 | 已修复；默认 20 与 `MAX_TOP_K` 对齐，默认配置下为恒等操作，显式调小才截断 | `services/retrieval.py` |
 | P2-4 | `classify_question()` 恒返回"通用查询"，是占位 stub | 已修复 | `services/generation.py` |
 | P2-5 | 每次生成都新建 OpenAI client，无 timeout / max_tokens，`temperature=0.7` 偏高 | 暂缓（生产化） | `adapters/openai_generator.py` |
 | P2-6 | `load_document` / `get_embedding` 吞异常返回空列表，`split_documents` 吞异常返回原文 | 已修复 | `vector_db_manager.py` |

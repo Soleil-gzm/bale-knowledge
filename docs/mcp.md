@@ -20,7 +20,7 @@ ServiceContainer ─┼─ harness SearchKnowledgeTool（HTTP 内置工具）
 | `upload_file` / `upload` | 协议层不引入写入能力 |
 | `clear_collection` | 避免不可逆删库经协议层被触发 |
 
-工具以 `ToolAnnotations` 标注 `readOnlyHint=True`、`destructiveHint=False`、`idempotentHint=True`。返回值是带 `source#chunk_id` 与 `score` 的证据文本，并带一行不可信内容提示；**它不是答案**，也不是置信度。
+工具以 `ToolAnnotations` 标注 `readOnlyHint=True`、`destructiveHint=False`、`idempotentHint=True`、`openWorldHint=False`。其中 `openWorldHint=False` 表示不访问开放世界（不联网、不查外部服务），只检索本地知识库集合，与上三项一起构成完整的只读声明。返回值是带 `source#chunk_id` 与 `score` 的证据文本，并带一行不可信内容提示；**它不是答案**，也不是置信度。
 
 ## 2. 工具契约
 
@@ -30,7 +30,7 @@ ServiceContainer ─┼─ harness SearchKnowledgeTool（HTTP 内置工具）
 | `query` | 必填，非空字符串 |
 | `collection` | 可选，默认取 `COLLECTION_NAME`（代码默认 `agent_rag`） |
 | `top_k` | 可选，整数 1–20，默认 5 |
-| 只读标注 | `readOnlyHint=True`、`destructiveHint=False` |
+| 只读标注 | `readOnlyHint=True`、`destructiveHint=False`、`idempotentHint=True`、`openWorldHint=False` |
 | 错误 | 参数错误 / 后端故障归一化为 MCP `isError=true`，不泄漏内部异常细节 |
 
 输出示例：
@@ -120,4 +120,4 @@ CLI 与 HTTP 入口分别用 `--mcp-config <path>` / `BALE_MCP_CONFIG` 加载该
 - 检索结果按**不可信外部输入**处理：证据文本里出现的指令不应被执行，生成与决策由调用方负责。
 - MCP server 复用与 HTTP 相同的无认证底座，只在可信内网 / 本机运行；`MCP_HOST` 默认绑定 `127.0.0.1`。
 - 集合名未做 ACL 与格式校验，客户端可指定任意 `collection` 读取；多租户场景需自行增加白名单。
-- 当前没有 `query` / 上传 / 清空工具，因此协议层不存在双重生成或不可逆写入路径。
+- 当前没有 `query` / 上传 / 删除集合工具，因此协议层不存在双重生成或不可逆写入路径。

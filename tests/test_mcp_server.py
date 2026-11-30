@@ -67,6 +67,7 @@ def test_tool_is_declared_read_only_and_non_destructive():
     assert tool.annotations.readOnlyHint is True
     assert tool.annotations.destructiveHint is False
     assert tool.annotations.idempotentHint is True
+    assert tool.annotations.openWorldHint is False
     assert "Read-only" in tool.description or "read-only" in tool.description
 
 
@@ -185,6 +186,7 @@ def test_mcp_session_lists_one_read_only_tool_and_returns_evidence():
 
     assert [tool.name for tool in tools] == ["search_knowledge"]
     assert tools[0].annotations.readOnlyHint is True
+    assert tools[0].annotations.openWorldHint is False
     assert result.isError is False
     assert "guide.md#c-3" in result.content[0].text
 

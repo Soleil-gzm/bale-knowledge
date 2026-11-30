@@ -43,7 +43,7 @@ class FakeStore:
         return True
 
 
-# --- P2-3: max_results 真正生效 -------------------------------------------
+# --- P2-3: max_results 截断（默认恒不触发，显式调小才生效） ----------------
 
 def test_max_results_truncates_hits_after_threshold():
     hits = [SearchHit(f"c{i}", 0.9 - i * 0.01, "docs", chunk_id=f"c{i}") for i in range(8)]
