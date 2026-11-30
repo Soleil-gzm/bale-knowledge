@@ -3,6 +3,7 @@
 都实现 backend.domain.ports.VectorStore，评测执行器无需关心差异：
 - LexicalVectorStore：离线、确定性 TF-IDF 余弦检索，默认 baseline，不依赖 Milvus；
 - OllamaMilvusStore：真实 Milvus 引擎（milvus-lite 本地库）+ 本地 ollama embedding；
+- HybridVectorStore：词法 + 向量两路召回，用 RRF 融合排名（评测实验，未接生产）；
 - create_milvus_store：接入网络版 Milvus，需自行启动服务并配置 Embedding Provider。
 """
 
@@ -11,7 +12,7 @@ from __future__ import annotations
 import math
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -294,3 +295,84 @@ class OllamaMilvusStore:
         if self.client.has_collection(name):
             self.client.drop_collection(name)
         return True
+
+
+RRF_K = 60
+
+
+def rrf_fuse(
+    rankings: list[list[SearchHit]],
+    *,
+    k: int = RRF_K,
+    top_k: int | None = None,
+) -> list[SearchHit]:
+    """多路排名融合（Reciprocal Rank Fusion），分数归一化到 ``[0, 1]``。
+
+    RRF 只使用名次，不考虑原始分数，因此能把词法余弦分与向量距离放在同一
+    尺度上融合。``score`` 是相对「每一路都排第一」理论上限的比例，**不是
+    相似度**，不可与单路 COSINE 分数直接比较；归一化只是为了让依赖阈值过滤
+    的评测框架仍能扫描。去重键优先用 ``chunk_id``，缺失时退化为文本。
+    """
+    active = [hits for hits in rankings if hits]
+    if not active:
+        return []
+
+    fused: dict[str, float] = {}
+    exemplar: dict[str, SearchHit] = {}
+    for hits in active:
+        for rank, hit in enumerate(hits, start=1):
+            key = str(hit.chunk_id) if hit.chunk_id is not None else hit.content
+            fused[key] = fused.get(key, 0.0) + 1.0 / (k + rank)
+            exemplar.setdefault(key, hit)
+
+    # 分母用「声明的路数」而非实际命中的路数：只在一路召回的文档得分约为
+    # 两路共识的一半，保留 RRF 的多路一致性信号。
+    theoretical_max = len(rankings) / (k + 1)
+    ordered = sorted(fused.items(), key=lambda item: (-item[1], item[0]))
+    merged = [
+        replace(exemplar[key], score=min(1.0, score / theoretical_max))
+        for key, score in ordered
+    ]
+    return merged[:top_k] if top_k is not None else merged
+
+
+class HybridVectorStore:
+    """词法 + 向量两路召回 + RRF 融合。
+
+    仅用于评测对比实验，**未接入生产组合根**：生产链路仍是单路向量检索。
+    ``score`` 语义见 :func:`rrf_fuse`，阈值口径与单路不同。
+    """
+
+    name = "hybrid-rrf"
+
+    def __init__(self, lexical: Any, dense: Any, *, rrf_k: int = RRF_K):
+        self.lexical = lexical
+        self.dense = dense
+        self.rrf_k = rrf_k
+
+    def add(self, chunks: list[Chunk], *, namespace: str) -> None:
+        self.lexical.add(chunks, namespace=namespace)
+        self.dense.add(chunks, namespace=namespace)
+
+    def search(
+        self,
+        query: str,
+        *,
+        namespace: str,
+        top_k: int,
+        filter_expression: str | None = None,
+    ) -> list[SearchHit]:
+        lexical_hits = self.lexical.search(
+            query, namespace=namespace, top_k=top_k, filter_expression=filter_expression
+        )
+        dense_hits = self.dense.search(
+            query, namespace=namespace, top_k=top_k, filter_expression=filter_expression
+        )
+        return rrf_fuse([lexical_hits, dense_hits], k=self.rrf_k, top_k=top_k)
+
+    def info(self, namespace: str) -> dict[str, Any]:
+        return self.dense.info(namespace)
+
+    def clear(self, namespace: str) -> bool:
+        self.lexical.clear(namespace)
+        return self.dense.clear(namespace)

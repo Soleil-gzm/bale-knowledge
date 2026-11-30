@@ -76,7 +76,11 @@ def evaluate(
     case_results: dict[float, tuple[CaseResult, ...]] = {}
 
     for threshold in thresholds:
-        service = RetrievalService(store, similarity_threshold=threshold, max_results=k)
+        # max_results 放开到候选数：k 由下方 hits[:k] 控制，评测语义不随
+        # 生产侧的 max_results 默认值漂移。
+        service = RetrievalService(
+            store, similarity_threshold=threshold, max_results=candidate_k
+        )
         results = []
         for case in golden.cases:
             hits: list[SearchHit] = service.search_sync(
@@ -168,6 +172,11 @@ def render_markdown(result: EvaluationResult) -> str:
     )
     if result.backend_name == "lexical-tfidf":
         lines.append("> 当前后端为词法 baseline，指标不代表真实向量召回质量。")
+    elif result.backend_name == "hybrid-rrf":
+        lines.append(
+            "> 当前后端为词法 + 向量 RRF 融合；`score` 是归一化排名分，"
+            "不是相似度，阈值口径与单路检索不可直接比较。"
+        )
     else:
         lines.append("> 当前后端为真实向量检索（milvus-lite + 本地 ollama embedding）。")
     lines.extend(["", f"## 失败明细（阈值 {best.threshold:.2f}）", ""])
@@ -196,7 +205,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="运行 golden set 检索评测")
     parser.add_argument("--dataset", default="eval/fixtures/golden_set.json")
     parser.add_argument(
-        "--backend", choices=("lexical", "milvus", "ollama"), default="lexical"
+        "--backend", choices=("lexical", "milvus", "ollama", "hybrid"), default="lexical"
     )
     parser.add_argument("--k", type=int, default=5)
     parser.add_argument("--candidate-k", type=int, default=20)
@@ -226,6 +235,16 @@ def main(argv: list[str] | None = None) -> int:
             args.db_path, model=args.ollama_model, base_url=args.ollama_url
         )
         backend_name = "ollama-milvus-lite"
+    elif args.backend == "hybrid":
+        from .backends import HybridVectorStore, OllamaMilvusStore
+
+        factory = lambda: HybridVectorStore(
+            LexicalVectorStore(),
+            OllamaMilvusStore(
+                args.db_path, model=args.ollama_model, base_url=args.ollama_url
+            ),
+        )
+        backend_name = "hybrid-rrf"
     else:
         factory = LexicalVectorStore
         backend_name = LexicalVectorStore.name
