@@ -30,7 +30,7 @@
 |---|---|---|
 | 工程结构 | 约 70% | 领域/服务/适配器/存储分层、`Protocol` 端口、组合根注入、契约测试、Fake、兼容门面、6 篇技术文档 |
 | RAG 能力 | 约 35% | 单路向量检索 + 固定阈值 0.5；无混合检索 / rerank / 查询改写 / 严格拒答 / 评测集 |
-| 集成能力 | 约 10% | `Retriever` 契约已定义但无消费方；上游 Agent 未接入 |
+| 集成能力 | 内置工具已打通 | `Retriever` 契约已被上游 harness 的 `search_knowledge` 工具通过只读 HTTP 消费；MCP 路径尚未实现 |
 
 **定性**：架构完善的朴素 RAG 原型。功能闭环（上传→切分→Embedding→Milvus→检索→带来源回答）可用，算法仍处于入门阶段，生产化能力（认证、幂等、版本、异步 worker）基本空白。
 
@@ -95,12 +95,11 @@
 
 ## 5. 与上游 Agent 的集成契约
 
-检索能力已通过 `domain/retriever.py` 的 `Retriever` 协议暴露为异步契约，但当前无消费方。上游 Agent 框架（如自带 `repo_index` 的代码助手）通常采用同步 `retrieve(query) -> str` 或 MCP 工具契约，因此接入时需做契约适配。
+检索能力通过 `domain/retriever.py` 的 `Retriever` 协议暴露，并由上游 harness 以内置工具方式消费，已端到端验证。
 
-两种做法：
+**已实现：内置 Tool**。harness 侧 `SearchKnowledgeTool`（`agent/tools/knowledge_search.py`）以只读 HTTP 调本项目的 `/api/vector/search`，把 `SearchHit` 的 `source#chunk_id`、`score` 和文本格式化为带坐标的上下文，注册进 ToolRegistry。工具为 `side_effect="read"`、`concurrency_safe=True`。通过 `BALE_KNOWLEDGE_URL` 配置服务地址，`BALE_KNOWLEDGE_COLLECTION` 配置默认集合；CLI 的 `run`/`chat` 与 HTTP 入口均已接线。端到端链路已用真实 ollama embedding + milvus-lite 验证：工具发出检索请求并返回带定位坐标的证据。
 
-1. **内置 Tool**：实现 `SearchKnowledgeTool`，`execute()` 调 `RetrievalService.search_sync()`，把 `SearchHit` 格式化为带坐标的文本，注册进 ToolRegistry。
-2. **MCP server**：把检索能力包成只暴露 `search` 的 MCP server；上游用现成 MCP 客户端零改动接入。需配置 `read_only: true`，且**不要**暴露 `query` / `upload` / `clear_collection`（避免双重生成与不可逆删库）。
+**未实现：MCP server**。若需要，可把检索能力包成只暴露 `search` 的 MCP server；上游用现成 MCP 客户端零改动接入。需配置 `read_only: true`，且**不要**暴露 `query` / `upload` / `clear_collection`（避免双重生成与不可逆删库）。
 
 **集成红线**：生成交回 Agent Loop，知识库只做检索；检索结果按不可信输入的信任门禁处理；多集合状态必须先无状态化（P0-2）。
 
