@@ -70,7 +70,7 @@ cp .env.example backend/.env
 | `DASHSCOPE_API_KEY` | 无默认值 | DashScope Embedding 认证；同时用于 LLM 客户端认证 |
 | `LLM_BASE_URL` | DashScope compatible-mode URL | OpenAI-compatible Base URL |
 | `LLM_MODEL` | `qwen-plus` | 生成模型名称 |
-| `FLASK_HOST` | `127.0.0.1` | Flask 监听地址 |
+| `FLASK_HOST` | `0.0.0.0`（代码默认；`.env.example` 给的是 `127.0.0.1`） | Flask 监听地址 |
 | `FLASK_PORT` | `5000` | Flask 端口 |
 | `FLASK_DEBUG` | `False` | 是否启用 Flask Debug |
 

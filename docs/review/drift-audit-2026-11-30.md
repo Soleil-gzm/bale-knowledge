@@ -8,7 +8,7 @@
 
 分层没有漂移：`backend/domain` 不 import 任何外层模块，`backend/services` 只依赖 `domain`，生产代码不 import `eval/`，`RerankVectorStore` / `HybridVectorStore` / `rrf_fuse` 只存在于评测侧。组合根 `composition.py` 是唯一的依赖装配点，没有绕过注入直接 new 适配器的情况。
 
-漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 8 项，其中 2 项会直接让用户踩到。
+漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。
 
 ## 高：Office 上传声称支持，默认安装下必定失败
 
@@ -46,6 +46,19 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 
 `docs/review/code-audit.md:74` 只声称 `/query` 已修复，表述本身没错，但同文件没有记录"其余三处待办"，容易被读成整条链路已安全化。
 
+## 中：Embedding / 写入失败的 `error` 码与文档不符
+
+`docs/api.md:65` 写"加载、切分或 **Embedding** 失败会抛 `IngestionError`，接口返回 `error: ingestion_failed`"。实际只有前两者成立：
+
+- `vector_db_manager.load_document` / `split_documents` 捕获异常后抛 `IngestionError`（291-293、302-304 行）；
+- `add_documents_to_db` 捕获后 `raise` **原始异常**（341-343 行），`IngestionService.ingest_file` 也不包装（`services/ingestion.py:22`）。
+
+因此 embedding 服务不可用、Milvus 写入失败时，`/upload_file` 走的是 `except Exception` 分支，返回 `error: internal_error` + 通用文案。文档接着说"未预期异常带 `internal_error`"（`api.md:73`），所以行为本身自洽，只是 `api.md:65` 的枚举把 Embedding 归错了类。
+
+对使用方的影响：按 `ingestion_failed` 做重试/提示逻辑的客户端，接不到 embedding 故障这一类最常见的失败。
+
+建议：要么在 `ingest_file` 把 `store.add` 的异常也包成 `IngestionError`（语义更对：入库阶段失败），要么把文档的枚举改成"加载、切分失败 → `ingestion_failed`；Embedding/写入失败 → `internal_error`"。
+
 ## 中：`backend/document_loader.py` 是 350 行死代码
 
 全仓库引用扫描（`backend/`、`tests/`、`eval/`）显示该模块零引用。它与 `vector_db_manager.py` 的 `load_document`/`split_documents` 是同一套 Loader 的重复实现，另外还带：
@@ -78,6 +91,8 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 
 `backend/vector_db_manager.py:46` 的 `logging.basicConfig(level=logging.INFO)` 在 import 时执行（`document_loader.py:23` 同样有，且因死代码更没必要）。服务端恰好想开 INFO，但 MCP（stdio）与评测 CLI import 同一模块时会被强制改级别；`backend/mcp_server.py` 自己又配了一遍日志，顺序依赖 import 先后。
 
+同一处还有顺序问题：`backend/mcp_server.py:190-195` 先用 `os.getenv("LOG_LEVEL", "INFO")` 配日志，**之后**才 `load_dotenv(backend/.env)`。因此写在 `backend/.env` 里的 `LOG_LEVEL` 不生效，只有 shell 里 export 的才生效；而同文件其余变量（如集合名）都靠 `.env` 提供。`docs/configuration.md` 的 env 总表没有区分"哪些变量必须在 shell 里设"，容易踩。
+
 ## 低：`clear_collection` 的文案与实际动作
 
 `clear_database()` 执行的是 `utility.drop_collection()`（`vector_db_manager.py:505-521`），集合连同索引配置一起删除，下次上传会重建。响应文案是"集合已清空"，`docs/api.md:240` 已明确写"删除整个 Milvus 集合及其中数据"，文档无错，仅文案措辞可能让人以为集合还在。
@@ -86,6 +101,8 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 
 - `docs/review/code-audit.md:12` 的测试基线写 `189 passed`，实际 `197 passed, 1 skipped`（新增重排相关 8 项后未同步）→ 已改为 197。
 - `docs/architecture.md:7` 与 `docs/README.md:5` 描述"混合检索只在评测侧"时只提了词法 + 向量 RRF，没提 `Qwen3-Reranker` 重排实验 → 已补全。
+- `docs/quickstart.md:73` 写 `FLASK_HOST` 默认 `127.0.0.1`，代码是 `0.0.0.0`（`server.py:28`），`.env.example` 里给的才是 `127.0.0.1` → 已在表格里区分"代码默认"与"示例值"。
+- `README.md:5` 说"完成两组对照实验"，实际是三组（混合召回、低分拒答、交叉编码器重排）→ 已改为三组。
 
 ## 已核对无漂移的项
 
@@ -93,7 +110,8 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 - 评测生产边界：`backend/` 无任何 `import eval`，`HybridVectorStore`/`RerankVectorStore`/`rrf_fuse` 未进组合根。
 - 环境变量：代码读取的 21 个变量与 `.env.example` 一致（`RERANK_MODEL_PATH` 仅评测 CLI 使用，已在 `eval/README.md` 单独说明）。
 - 上传白名单与文档声称的格式集合一致（问题只在依赖与 `.doc` 解析，见高优先级第一条）。
-- `/query` 的错误契约（`success:false` + `error` + 500 + 前端展示 `message`）与 `docs/api.md` 一致。
+- `/query` 的错误契约（`success:false` + `error` + 500 + 前端展示 `message`）与 `docs/api.md` 一致；`/upload_file` 的 400/413 不带 `error` 字段也符合 `api.md:9` 的限定（只有 `/query` 与 `/upload_file` 的**处理失败**才带类别码）。
+- `docs/mcp.md:34` 的"参数错误 / 后端故障归一化为 `isError=true`"与 `run_search` + FastMCP 的实际行为一致。
 - `k` 的 1..20 校验在 HTTP 与 MCP 复用同一组常量。
 
 ## 附录：当前阶段与剩余内容
@@ -124,7 +142,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 建议的下一步顺序（按性价比，与"不过度设计"的约定一致）：
 
 1. 修两个高优先级漂移：Office 依赖与 `.doc` 白名单、启动 fail-fast——改动小、直接提升可信度。
-2. 修中优先级：把 `/query` 的错误安全化推广到另外三个端点；删除 `document_loader.py`。
+2. 修中优先级：把 `/query` 的错误安全化推广到另外三个端点；删除 `document_loader.py`；`DEFAULT_TOP_K` 去重；确定 embedding 失败的 `error` 码归属（改代码或改文档，二者择一）。
 3. 查询改写实验（评测驱动）：剩余 2 条漏召都是口语化问法，改写比继续堆精排更对症。
 4. 生产化（认证、异步、多租户）继续后置，除非要在面试里展示"能上线"的部分。
 
