@@ -13,7 +13,7 @@
 | `fixtures/golden_set.json` | 合成语料（14 块）+ 标注问题（20 条，五类），非业务数据 |
 | `dataset.py` | 数据加载与引用完整性校验 |
 | `metrics.py` | Recall@k / Precision@k / MRR / nDCG@k 纯函数 |
-| `backends.py` | 可插拔检索后端：离线词法 baseline 与真实 Milvus |
+| `backends.py` | 可插拔检索后端：离线词法 baseline、milvus-lite + ollama、网络版 Milvus |
 | `runner.py` | 执行器：阈值扫描、报告渲染、命令行入口 |
 | `reports/` | 运行产出的报告（当前基线结果） |
 | `tests/test_eval.py` | 评测框架自身的正确性测试（在 `tests/` 下） |
@@ -29,12 +29,21 @@ conda run -n multi-turn-task-agent python -m eval.runner \
   --thresholds 0,0.05,0.1,0.15,0.2 \
   --out eval/reports/lexical-baseline.md
 
-# 真实 Milvus（需自行启动服务并配置 Embedding Provider）
-# 向量余弦分数通常更高，用默认阈值范围 0~0.8 即可
+# 真实向量检索：milvus-lite 本地库 + 本地 ollama embedding（无需下载模型）
+# 要求 ollama 服务含 qwen3-embedding:0.6b，可用 --ollama-model 覆盖
+conda run -n multi-turn-task-agent python -m eval.runner \
+  --backend ollama --thresholds 0,0.2,0.3,0.4,0.5,0.6,0.7,0.8 \
+  --out eval/reports/ollama-baseline.md
+
+# 网络版 Milvus（需自行启动服务并配置 Embedding Provider）
 conda run -n multi-turn-task-agent python -m eval.runner \
   --backend milvus --milvus-host 127.0.0.1 --milvus-port 19530 \
   --out eval/reports/milvus-baseline.md
 ```
+
+### 为什么用 ollama 替代 HuggingFace
+
+项目原始地基来自教程，默认走 DashScope（需 API Key）并在失败时回退到 HuggingFace Embeddings（需从 `huggingface.co` 下载模型）。国内网络下这两条路径都不可靠。`ollama` 后端走本地服务与已拉取的模型（默认 `qwen3-embedding:0.6b`，1024 维），全程无外部网络、无 torch 依赖，适合本地开发与评测。若需容器化，ollama 服务按现有 harness 的 Docker 方式部署。
 
 常用参数：`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`、`--dataset`、`--out`。
 
@@ -64,14 +73,26 @@ conda run -n multi-turn-task-agent python -m eval.runner \
 
 语料是 synthetic fixture，仅用于回归测试，不代表真实业务知识。
 
-## 当前基线与局限
+## 基线与结论
 
-默认词法 backend（`lexical-tfidf`，TF-IDF 余弦）跑出的结果见 `reports/lexical-baseline.md`。观察到的两点：
+### 词法 baseline（`reports/lexical-baseline.md`）
 
-1. **分数分布与向量检索不同**：词法分数普遍低于 0.2，默认阈值 0.5 会把几乎所有结果过滤掉。这说明阈值必须与实际检索后端的分数分布绑定，不能跨后端照搬。
-2. **词法无法处理语义改写**：`paraphrase` 类问题召回明显弱于 `factual` 类；这正是接入真实向量检索后应重点对比的部分。
+词法分数普遍低于 0.2，默认阈值 0.5 会过滤掉几乎所有结果；`paraphrase` 类明显弱于 `factual` 类。**只作为回归基线**，不代表真实向量召回质量。
 
-因此词法 baseline 的指标**只作为回归基线**，不代表真实向量召回质量。安装 Milvus 后请用 `--backend milvus` 对同一份数据集重跑，再决定阈值与检索策略。
+### 真实向量基线（`reports/ollama-baseline.md`）
+
+milvus-lite + `qwen3-embedding:0.6b` 跑同一份 14 块语料 / 20 条问题：
+
+| 阈值 | Recall@5 | MRR@5 | 拒答准确率 |
+|---|---|---|---|
+| 0.00 | 1.000 | 1.000 | 0.800 |
+| 0.40 | 0.938 | 0.938 | 0.900 |
+| 0.50 | 0.938 | 0.938 | 0.950 |
+| 0.70 | 0.500 | 0.562 | 1.000 |
+
+结论：**默认阈值 0.5 在真实向量检索下是合理的** — 保持 0.938 召回的同时把超纲问题全部拒答（拒答准确率 0.95）。这与词法 baseline 的结论相反，印证了"阈值必须与后端分数分布绑定"。0.7 以上虽然拒答完美，但召回腰斩，不可取。
+
+注意：召回/排序指标只统计 16 条可回答问题；`Precision@5 = 0.238` 是因为多数问题的相关块只有 1 个，而 k=5 固定除以 5，属正常现象。
 
 ## 扩展数据集
 
