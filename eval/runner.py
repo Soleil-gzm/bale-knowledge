@@ -298,6 +298,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--rerank-batch-size", type=int, default=8)
     parser.add_argument("--device", default=None, help="cuda / cpu；默认自动选择")
+    parser.add_argument(
+        "--query-rewrite",
+        choices=("none", "llm", "doc2query", "both"),
+        default="none",
+        help="查询改写实验：llm=在线多查询改写，doc2query=离线伪问题扩索引，both=两者叠加；默认关闭",
+    )
+    parser.add_argument(
+        "--rewrite-model", default="qwen2.5:7b", help="改写所用的本地 ollama 生成模型"
+    )
     args = parser.parse_args(argv)
 
     golden = load_golden_set(args.dataset)
@@ -332,6 +341,39 @@ def main(argv: list[str] | None = None) -> int:
         factory = LexicalVectorStore
         backend_name = LexicalVectorStore.name
 
+    rewrite_notes: tuple[str, ...] = ()
+    if args.query_rewrite != "none":
+        from .query_rewrite import (
+            OllamaPseudoQueryGenerator,
+            OllamaQueryRewriter,
+            PseudoQueryStore,
+            QueryRewriteStore,
+        )
+
+        previous_factory = factory
+        notes_parts: list[str] = []
+        if args.query_rewrite in ("doc2query", "both"):
+            generator = OllamaPseudoQueryGenerator(
+                model=args.rewrite_model, base_url=args.ollama_url
+            )
+            factory = lambda base=previous_factory: PseudoQueryStore(base(), generator)
+            previous_factory = factory
+            notes_parts.append(
+                f"查询改写：doc2query 索引扩展（`{args.rewrite_model}`，每块最多 4 条伪问题）"
+            )
+        if args.query_rewrite in ("llm", "both"):
+            rewriter = OllamaQueryRewriter(
+                golden.chunks,
+                model=args.rewrite_model,
+                base_url=args.ollama_url,
+            )
+            factory = lambda base=previous_factory: QueryRewriteStore(base(), rewriter)
+            notes_parts.append(
+                f"查询改写：在线 LLM 多查询（`{args.rewrite_model}`，原问题 + 2 条改写，max-score 融合）"
+            )
+        rewrite_notes = tuple(notes_parts)
+        backend_name = f"{backend_name}+{args.query_rewrite}"
+
     reranker = None
     if args.rerank_model:
         from backend.adapters.qwen_reranker import QwenReranker
@@ -355,7 +397,8 @@ def main(argv: list[str] | None = None) -> int:
         candidate_k=args.candidate_k,
         thresholds=thresholds,
         backend_name=backend_name,
-        notes=(
+        notes=rewrite_notes
+        + (
             (f"重排模型：`{args.rerank_model}`（召回候选 {args.recall_k}）",)
             if args.rerank_model
             else ()

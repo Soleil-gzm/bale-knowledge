@@ -235,7 +235,9 @@ class OllamaMilvusStore:
         for chunk, vector in zip(chunks, vectors):
             rows.append(
                 {
-                    "id": str(chunk.metadata["chunk_id"]),
+                    # row_id 允许同一 chunk_id 挂多行（doc2query 伪问题）；
+                    # chunk_id 字段仍保留原值，检索命中才能映射回原始语料块。
+                    "id": str(chunk.metadata.get("row_id", chunk.metadata["chunk_id"])),
                     "vector": vector,
                     "content": chunk.content,
                     "chunk_id": str(chunk.metadata["chunk_id"]),
