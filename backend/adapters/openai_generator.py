@@ -3,6 +3,8 @@
 import logging
 import os
 
+from backend.domain.errors import GenerationError
+
 logger = logging.getLogger(__name__)
 
 
@@ -42,4 +44,4 @@ class OpenAICompatibleGenerator:
             return response.choices[0].message.content
         except Exception as exc:
             logger.error("LLM 生成失败: %s", exc)
-            return "抱歉，生成回答时出现错误，请稍后再试。"
+            raise GenerationError(cause=exc) from exc

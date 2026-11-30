@@ -38,5 +38,5 @@ class VectorStore(Protocol):
 
 class AnswerGenerator(Protocol):
     def generate(self, question: str, context: str) -> str:
-        """根据问题和检索上下文生成答案。"""
+        """根据问题和检索上下文生成答案；失败时抛领域异常而非返回错误文案。"""
         ...

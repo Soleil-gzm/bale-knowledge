@@ -3,6 +3,7 @@
 import logging
 from typing import Any
 
+from backend.domain.errors import GenerationError, KnowledgeError, RetrievalError
 from backend.domain.models import Answer
 from backend.domain.ports import AnswerGenerator
 from backend.services.retrieval import RetrievalService
@@ -24,8 +25,13 @@ class GenerationService:
         top_k: int = 5,
         filter_expression: str | None = None,
     ) -> Answer:
+        """成功返回带来源的 ``Answer``；失败抛 ``KnowledgeError`` 子类。
+
+        失败不再伪装成答案：检索与生成阶段的异常统一归一化为带类别码的
+        领域异常，由 Adapter 映射为 HTTP 错误响应。
+        """
+        question_type = self.classify_question(question)
         try:
-            question_type = self.classify_question(question)
             sources = self.retriever.search_sync(
                 question,
                 namespace=namespace,
@@ -33,23 +39,29 @@ class GenerationService:
                 top_k=top_k,
                 filter_expression=filter_expression,
             )
-            context = "\n\n".join(
-                f"参考资料{index}: {hit.content}"
-                for index, hit in enumerate(sources, start=1)
-            )
-            answer = self.generator.generate(question, context)
-            return Answer(
-                answer=answer,
-                question_type=question_type,
-                sources=sources,
-            )
+        except KnowledgeError:
+            raise
         except Exception as exc:
-            logger.error("回答问题失败: %s", exc)
-            return Answer(
-                answer=f"处理问题时出现错误: {exc}",
-                question_type="错误",
-                sources=[],
-            )
+            logger.error("检索失败: %s", exc)
+            raise RetrievalError(cause=exc) from exc
+
+        context = "\n\n".join(
+            f"参考资料{index}: {hit.content}"
+            for index, hit in enumerate(sources, start=1)
+        )
+        try:
+            answer = self.generator.generate(question, context)
+        except KnowledgeError:
+            raise
+        except Exception as exc:
+            logger.error("生成失败: %s", exc)
+            raise GenerationError(cause=exc) from exc
+
+        return Answer(
+            answer=answer,
+            question_type=question_type,
+            sources=sources,
+        )
 
     @staticmethod
     def classify_question(question: str) -> str:
