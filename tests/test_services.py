@@ -1,6 +1,6 @@
 import pytest
 
-from backend.domain.errors import GenerationError, RetrievalError
+from backend.domain.errors import GenerationError, IngestionError, RetrievalError
 from backend.domain.models import Chunk, SearchHit
 from backend.services.collections import CollectionService
 from backend.services.generation import GenerationService
@@ -68,6 +68,37 @@ def test_ingestion_service_does_not_write_empty_documents():
 
     assert service.ingest_file("/tmp/empty.txt", namespace="docs") == 0
     assert store.calls == []
+
+
+def test_ingestion_service_wraps_write_failure_as_ingestion_error():
+    class FailingStore(FakeStore):
+        def add(self, chunks, *, namespace):
+            raise RuntimeError("secret-embedding-detail")
+
+    service = IngestionService(FakeProcessor([Chunk("first")]), FailingStore())
+
+    with pytest.raises(IngestionError) as exc_info:
+        service.ingest_file("/tmp/doc.txt", namespace="docs")
+
+    assert exc_info.value.code == "ingestion_failed"
+    assert "secret-embedding-detail" not in str(exc_info.value)
+    assert isinstance(exc_info.value.cause, RuntimeError)
+    assert str(exc_info.value.cause) == "secret-embedding-detail"
+
+
+def test_ingestion_service_does_not_rewrap_domain_errors():
+    original = IngestionError(cause=RuntimeError("upstream"))
+
+    class DomainStore(FakeStore):
+        def add(self, chunks, *, namespace):
+            raise original
+
+    service = IngestionService(FakeProcessor([Chunk("first")]), DomainStore())
+
+    with pytest.raises(IngestionError) as exc_info:
+        service.ingest_file("/tmp/doc.txt", namespace="docs")
+
+    assert exc_info.value is original
 
 
 def test_retrieval_service_applies_threshold_and_preserves_legacy_filter():

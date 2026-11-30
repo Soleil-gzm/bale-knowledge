@@ -8,6 +8,8 @@ from flask import Flask
 
 from backend import api_integration, vector_db_manager as manager_module
 from backend.domain.errors import IngestionError, KnowledgeError, RetrievalError
+from backend.domain.models import Chunk
+from backend.services.ingestion import IngestionService
 from backend.vector_db_manager import VectorDatabaseManager
 
 SECRET = "milvus://127.0.0.1:19530 / E:/private/secret.db"
@@ -150,6 +152,48 @@ def test_invalid_request_body_returns_400_json(make_client, path, kwargs):
     assert response.is_json
     assert response.get_json()["success"] is False
     assert fake.calls == []
+
+
+def test_upload_write_failure_returns_ingestion_failed(monkeypatch):
+    """真实入库链路：store.add 抛原始异常时，HTTP 层应返回 ingestion_failed。
+
+    与 test_unexpected_error_is_normalized_on_every_endpoint 的区别：后者把异常
+    注入在 ingest_file 本身（模拟服务层未预期异常），这里走真实 IngestionService
+    + 失败的 VectorStore，覆盖 Embedding / Milvus 写入失败的归类路径。
+    """
+
+    class FakeProcessor:
+        def load_and_split(self, file_path, *, source_name=None):
+            return [Chunk("content")]
+
+    class FailingStore:
+        def add(self, chunks, *, namespace):
+            raise RuntimeError(SECRET)
+
+    monkeypatch.setattr(
+        api_integration,
+        "services",
+        SimpleNamespace(
+            ingestion=IngestionService(FakeProcessor(), FailingStore()),
+            collections=FakeServices(),
+        ),
+    )
+    app = Flask(__name__)
+    app.register_blueprint(api_integration.vector_bp)
+
+    response = app.test_client().post(
+        "/api/vector/upload_file",
+        data={"file": (BytesIO(b"content"), "notes.txt")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 500
+    assert response.get_json() == {
+        "success": False,
+        "error": IngestionError.code,
+        "message": IngestionError.public_message,
+    }
+    assert SECRET not in response.get_data(as_text=True)
 
 
 def test_collection_stats_error_uses_safe_message(monkeypatch):
