@@ -1,6 +1,6 @@
 # 设计与实现漂移审查（2026-11-30）
 
-范围：`backend/`（生产链路）、`eval/`（评测侧）、`frontend/src/`、`docs/`。只读审查，未修改任何代码。
+范围：`backend/`（生产链路）、`eval/`（评测侧）、`frontend/src/`、`docs/`。审查阶段为只读；同日完成的部分修复记录见下节。
 
 方法：分层依赖方向核对、模块引用扫描、端到端异常路径走查、文档声称与代码逐条对照、默认依赖实测。
 
@@ -8,7 +8,7 @@
 
 分层没有漂移：`backend/domain` 不 import 任何外层模块，`backend/services` 只依赖 `domain`，生产代码不 import `eval/`，`RerankVectorStore` / `HybridVectorStore` / `rrf_fuse` 只存在于评测侧。组合根 `composition.py` 是唯一的依赖装配点，没有绕过注入直接 new 适配器的情况。
 
-漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。高优先级 2 项与「错误信息安全化」1 项已于同日修复，记录见下节；其余 7 项仍待处理。
+漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。高优先级 2 项、「错误信息安全化」1 项与「删除死代码」1 项已于同日修复，记录见下节；其余 6 项仍待处理。
 
 ## 修复记录（2026-11-30）
 
@@ -32,6 +32,12 @@
 - `/search`、`/clear_collection` 改用 `get_json(silent=True)` + `isinstance(data, dict)`，非 JSON 请求体与数组/空对象都返回 400 JSON，不再抛 Werkzeug 异常返回 HTML；参数校验移出 `try`，与 `/query` 口径一致。
 - 补上审查时漏看的旁路：`vector_db_manager.get_database_info()` 会把 `str(e)` 塞进成功响应的 `database_info.error`（200 里泄漏 Milvus 地址/本地路径）。现改为固定文案 `集合统计暂时不可用`，真实原因仍写日志。
 - 新增 `tests/test_api_errors.py` 14 项：五个端点 × 未预期异常、领域异常保留类别码、非法请求体 400 JSON、统计错误文案去敏。测试 209 → **223 passed, 1 skipped**。
+
+**④ 删除 350 行死代码**——`backend/document_loader.py` 已用 `git rm` 移除：
+
+- 删除前复核：全仓 `.py` / `.md` 引用扫描为零；`backend/__init__.py` 未导出；无 `importlib` / `__import__` 动态加载；两个导入守卫测试只限制外部 SDK，不涉及该模块；顶层符号仅 `DocumentLoader` 类与 `main()` 演示函数，无被复用的常量。
+- 该文件与 `vector_db_manager.load_document` / `split_documents` 是同一套 Loader 的重复实现，还额外带模块级 `logging.basicConfig`、教程遗留的 `load_academic_csv` 和 `main()`，无独有能力。
+- 影响面：生产链路、评测、测试均不引用，删除后全量测试仍为 **223 passed, 1 skipped**，测试数量不变（无针对死代码的用例需要迁移）。
 
 ## 高：Office 上传声称支持，默认安装下必定失败（已修复）
 
@@ -84,7 +90,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 
 建议：要么在 `ingest_file` 把 `store.add` 的异常也包成 `IngestionError`（语义更对：入库阶段失败），要么把文档的枚举改成"加载、切分失败 → `ingestion_failed`；Embedding/写入失败 → `internal_error`"。
 
-## 中：`backend/document_loader.py` 是 350 行死代码
+## 中：`backend/document_loader.py` 是 350 行死代码（已删除）
 
 全仓库引用扫描（`backend/`、`tests/`、`eval/`）显示该模块零引用。它与 `vector_db_manager.py` 的 `load_document`/`split_documents` 是同一套 Loader 的重复实现，另外还带：
 
@@ -92,7 +98,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 - `main()` 演示脚本与教程遗留的 `load_academic_csv`；
 - 支持的扩展名集合（txt/csv/pdf/docx/xlsx）与生产实现一致，没有独有能力。
 
-保留它会让后来者误以为它是加载入口，实际改这里不会影响任何行为。
+保留它会让后来者误以为它是加载入口，实际改这里不会影响任何行为 → 本次已删除，处理过程见修复记录 ④。
 
 ## 中：默认值在多处硬编码，常量不唯一
 
@@ -114,7 +120,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 
 ## 低：模块级日志配置污染
 
-`backend/vector_db_manager.py:46` 的 `logging.basicConfig(level=logging.INFO)` 在 import 时执行（`document_loader.py:23` 同样有，且因死代码更没必要）。服务端恰好想开 INFO，但 MCP（stdio）与评测 CLI import 同一模块时会被强制改级别；`backend/mcp_server.py` 自己又配了一遍日志，顺序依赖 import 先后。
+`backend/vector_db_manager.py:46` 的 `logging.basicConfig(level=logging.INFO)` 在 import 时执行（另一处 `document_loader.py:23` 已随死代码删除，见修复记录 ④）。服务端恰好想开 INFO，但 MCP（stdio）与评测 CLI import 同一模块时会被强制改级别；`backend/mcp_server.py` 自己又配了一遍日志，顺序依赖 import 先后。
 
 同一处还有顺序问题：`backend/mcp_server.py:190-195` 先用 `os.getenv("LOG_LEVEL", "INFO")` 配日志，**之后**才 `load_dotenv(backend/.env)`。因此写在 `backend/.env` 里的 `LOG_LEVEL` 不生效，只有 shell 里 export 的才生效；而同文件其余变量（如集合名）都靠 `.env` 提供。`docs/configuration.md` 的 env 总表没有区分"哪些变量必须在 shell 里设"，容易踩。
 
@@ -166,7 +172,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 建议的下一步顺序（按性价比，与"不过度设计"的约定一致）：
 
 1. ~~修两个高优先级漂移：Office 依赖与 `.doc` 白名单、启动 fail-fast~~ —— 已完成。
-2. ~~把 `/query` 的错误安全化推广到另外三个端点~~ —— 已完成（并补齐 `get_database_info` 成功响应里的旁路泄漏）。剩余：删除 `document_loader.py`；`DEFAULT_TOP_K` 去重；确定 embedding 失败的 `error` 码归属（改代码或改文档，二者择一）。
+2. ~~把 `/query` 的错误安全化推广到另外三个端点~~、~~删除 `document_loader.py`~~ —— 均已完成（错误安全化还补齐了 `get_database_info` 成功响应里的旁路泄漏）。剩余：`DEFAULT_TOP_K` 去重；确定 embedding 失败的 `error` 码归属（改代码或改文档，二者择一）。
 3. 查询改写实验（评测驱动）：剩余 2 条漏召都是口语化问法，改写比继续堆精排更对症。
 4. 生产化（认证、异步、多租户）继续后置，除非要在面试里展示"能上线"的部分。
 
