@@ -8,7 +8,7 @@
 |---|---|---|
 | Python | 推荐 3.11 | 必需 |
 | pip | 当前稳定版本 | 必需 |
-| Milvus Standalone | 与 `pymilvus==3.0.3` 兼容，可访问 19530 端口 | 后端运行必需 |
+| Milvus Standalone | 与 `pymilvus==3.0.3` 兼容，可访问 19530 端口 | 二选一：Standalone 或 milvus-lite |
 | Embedding Provider | 本地 ollama 服务与 `qwen3-embedding:0.6b` 模型（默认）；或 DashScope API Key | 正常入库/检索必需 |
 | OpenAI-compatible LLM | Base URL、模型和 API Key | 问答必需，纯检索可不调用 |
 | Node.js / npm | `^20.19.0 || >=22.12.0` | 仅前端需要 |
@@ -115,6 +115,20 @@ PY
 ```
 
 如果连接失败，先解决地址、端口、服务健康状态或兼容性问题，不要通过删除已有集合绕过。
+
+### 无需 Docker：使用 milvus-lite 本地库
+
+只想本地跑通与演示时，可以不启动 Milvus 服务，改用 `milvus-lite`（已随 `milvus-lite` 依赖安装，`pymilvus` 直接读取本地文件）。在 `backend/.env` 中写入：
+
+```dotenv
+MILVUS_URI=./data/milvus-lite.db
+```
+
+设置 `MILVUS_URI` 后会忽略 `MILVUS_HOST` / `MILVUS_PORT`，数据库就是该路径下的本地文件（首次运行自动创建）。适用边界：
+
+- 同一时间只能有一个进程打开该文件，Flask 与评测进程不要共用同一个库文件。
+- 适合单机开发、演示和小数据集；多副本、并发写入和运维能力仍需 Milvus Standalone。
+- 该文件属于运行时数据，`*.db` 已被 `.gitignore` 忽略，不要提交。
 
 ## 5. 启动 Flask 后端
 

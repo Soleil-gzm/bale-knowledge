@@ -13,7 +13,7 @@
 进程环境变量 > backend/.env > 代码默认值
 ```
 
-- `create_services()` 的显式参数（`milvus_host`、`milvus_port`、`embedding_model`、`dashscope_api_key`）优先于上述两者，适合测试或嵌入式调用。
+- `create_services()` 的显式参数（`milvus_uri`、`milvus_host`、`milvus_port`、`embedding_model`、`dashscope_api_key`）优先于上述两者，适合测试或嵌入式调用。
 - `.gitignore` 已忽略 `.env` 与 `.env.*`（仅保留 `.env.example`）；不要提交真实密钥。
 - 修改配置后需要重启 Flask 进程；当前没有热加载。
 
@@ -29,6 +29,7 @@ cp .env.example backend/.env
 |---|---|---|
 | `MILVUS_HOST` | `127.0.0.1` | Milvus 主机 |
 | `MILVUS_PORT` | `19530` | Milvus gRPC 端口 |
+| `MILVUS_URI` | 空 | 设置后改为 URI 连接并忽略 `MILVUS_HOST`/`MILVUS_PORT`；填本地文件路径即使用 milvus-lite（如 `./data/milvus-lite.db`） |
 | `COLLECTION_NAME` | `agent_rag` | `VectorDatabaseManager` 的默认集合名 |
 | `EMBEDDING_PROVIDER` | `ollama` | Embedding 提供方：`ollama`（本地）或 `dashscope` |
 | `OLLAMA_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | 本地 ollama Embedding 模型（1024 维） |
