@@ -4,7 +4,7 @@
 
 本文描述 Bale Knowledge 当前可运行代码的实际架构，并区分后续扩展方向。当前系统采用模块化单体：Flask、Vue、LangChain、Milvus 和 OpenAI-compatible 服务共同完成同步文档入库、向量检索与生成问答。
 
-领域模型、应用服务和端口已经从 Web 与外部 SDK 中解耦；SQL 元数据、异步 Worker、混合检索和严格证据回答仍属于后续设计，不属于当前实现。
+领域模型、应用服务和端口已经从 Web 与外部 SDK 中解耦；SQL 元数据、异步 Worker、生产级混合检索和忠实度评测仍属于后续设计，不属于当前实现（词法 + 向量 RRF 目前只在评测侧做对照实验）。
 
 配套文档：[文档索引](README.md)、[快速启动](quickstart.md)、[配置参考](configuration.md)、[API 参考](api.md)、[开发与测试](development.md)。
 
@@ -101,7 +101,7 @@ async def search(
 | Service | 核心职责 | 当前行为 |
 |---|---|---|
 | `IngestionService` | 编排加载、切分和 VectorStore 写入 | 同步执行，返回写入 Chunk 数；空内容不写库 |
-| `RetrievalService` | 执行检索、相似度阈值过滤、异步接口适配 | 默认阈值 0.5；异步接口使用 `asyncio.to_thread` |
+| `RetrievalService` | 执行检索、相似度阈值过滤、异步接口适配 | 阈值默认 0.5（可用 `SIMILARITY_THRESHOLD` 覆盖）；`max_results` 截断生效；异步接口使用 `asyncio.to_thread` |
 | `GenerationService` | 组织检索、上下文、问题类型和生成 | 上下文格式为“参考资料 N”；失败抛 `RetrievalError` / `GenerationError`，不再返回伪 `Answer` |
 | `CollectionService` | 集合信息和清空 | 直接委托 VectorStore 端口 |
 
@@ -172,7 +172,7 @@ question
 → Flask 序列化 answer/sources
 ```
 
-生成器收到空上下文时会使用通用回答提示，因此当前实现不是严格证据拒答流程。
+生成器提示词要求只依据【参考资料】作答，资料为空或不足时明确拒答；这是提示词层约束，检索层没有独立的低分拒答策略，也没有忠实度评测。
 
 ### 5.4 集合信息与清空
 
@@ -207,7 +207,7 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 | Vue 3 + Vite | 管理与问答页面 | 组件化上传、对话和来源展示 |
 | LangChain | Loader、Splitter、Embedding、Milvus 集成 | 复用成熟文档与向量生态 |
 | Milvus | 向量存储和检索 | 支持显式集合、metadata 过滤、COSINE/HNSW |
-| DashScope / OpenAI-compatible | Embedding 和生成 | 通过远端 API 避免本地模型部署要求 |
+| 本地 ollama / DashScope / OpenAI-compatible | Embedding 与生成 | Embedding 默认本地 ollama，避免外网与 Key 依赖；生成端保留 OpenAI-compatible，便于切换模型 |
 | Python dataclass / Protocol | 领域模型与端口 | 无额外框架依赖，便于独立导入和 Fake 实现 |
 | `asyncio.to_thread` | 异步 Retriever 外观 | 复用同步 Milvus 客户端，避免阻塞调用方事件循环 |
 | pytest | 单元、契约和 API 回归 | Fake 优先，真实 Milvus 显式启用 |
@@ -243,6 +243,8 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 - 上传处理使用 `finally` 清理临时文件。
 - 集合加载异常不再自动触发整库删除。
 - 结构化 `filters` 翻译为带白名单与转义的等值表达式，非法字段或类型显式拒绝，不静默丢弃条件。
+- `top_k` 在 HTTP 与 MCP 入口统一校验为 `1`–`20` 的整数，非法输入返回 400。
+- 入库加载/切分/Embedding 失败抛领域异常并返回类别码，不再静默写入空结果或未切分原文。
 - 测试覆盖 TXT、PDF、集合清空、metadata 过滤透传和上传边界。
 
 ### 9.2 当前限制
@@ -277,7 +279,7 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 
 1. **持久化生命周期**：KnowledgeBase、Document、Chunk、Ingest 状态进入 SQL；原文进入 ObjectStore。
 2. **异步入库**：数据库任务表、Worker 租约、幂等键、Checkpoint、重试和版本化重建。
-3. **混合检索**：BM25 与向量候选、RRF、可选 Rerank、固定语料对照实验。
+3. **混合检索**：BM25 与向量候选、RRF、可选 Rerank；评测侧已有词法 + 向量 RRF 对照实验（`eval/`），生产上移的前置条件是扩充语料与标注、为 RRF 分数单独定义阈值口径。
 4. **检索安全**：Metadata ACL 与 Namespace 隔离、权限先于生成（Service 层已支持等值 `filters`，此处指授权级过滤）。
 5. **证据回答**：TokenBudget、邻近上下文、标准化 Citation、证据不足拒答和成本追踪。
 6. **服务与部署**：在契约稳定后评估 FastAPI、独立 Worker、容器化和Compose。
