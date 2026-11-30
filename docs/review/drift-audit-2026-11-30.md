@@ -8,7 +8,7 @@
 
 分层没有漂移：`backend/domain` 不 import 任何外层模块，`backend/services` 只依赖 `domain`，生产代码不 import `eval/`，`RerankVectorStore` / `HybridVectorStore` / `rrf_fuse` 只存在于评测侧。组合根 `composition.py` 是唯一的依赖装配点，没有绕过注入直接 new 适配器的情况。
 
-漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。高优先级 2 项、「错误信息安全化」1 项与「删除死代码」1 项已于同日修复，记录见下节；其余 6 项仍待处理。
+漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。高优先级 2 项、「错误信息安全化」1 项、「删除死代码」1 项与「Embedding 失败类别码」1 项已于同日修复，记录见下节；其余 5 项仍待处理。
 
 ## 修复记录（2026-11-30）
 
@@ -38,6 +38,13 @@
 - 删除前复核：全仓 `.py` / `.md` 引用扫描为零；`backend/__init__.py` 未导出；无 `importlib` / `__import__` 动态加载；两个导入守卫测试只限制外部 SDK，不涉及该模块；顶层符号仅 `DocumentLoader` 类与 `main()` 演示函数，无被复用的常量。
 - 该文件与 `vector_db_manager.load_document` / `split_documents` 是同一套 Loader 的重复实现，还额外带模块级 `logging.basicConfig`、教程遗留的 `load_academic_csv` 和 `main()`，无独有能力。
 - 影响面：生产链路、评测、测试均不引用，删除后全量测试仍为 **223 passed, 1 skipped**，测试数量不变（无针对死代码的用例需要迁移）。
+
+**⑤ Embedding / 写入失败的 `error` 码归属**——选择方案 A「在 `ingest_file` 包装」，让实现追上已有的设计意图，而不是把文档降级为"我们做不到"：
+
+- `backend/services/ingestion.py` 的 `store.add` 外包异常：`KnowledgeError` 原样透传（不二次包装），其余异常包成 `IngestionError(cause=exc)`。写入阶段内部包含 Embedding 与 Milvus 写入，底层 SDK 抛的原始异常此前直接落到 `internal_error`。
+- 理由：`IngestionError` 的类 docstring、`get_embedding()`、`code-audit.md` 的 P2-6 都已认定 Embedding 属于入库失败，只是真实写入链路漏接；且 ollama 未启动 / 模型未拉取是最常见的运维故障，应有专属类别码。选 B（改文档两分法）看似零代码，实际要同步改 `IngestionError` docstring、P2-6、`api.md:65/73`、补码表，还会留下「类型说 A、文档说 B」的新矛盾。
+- 补上 `docs/api.md:188` 错误码表中一直缺漏的 `ingestion_failed` 行（原表只有 3 个码），并把 `:65`、`:73` 的枚举改为「加载/切分/Embedding/写入统一 `ingestion_failed`」。
+- 新增 3 项测试：服务层 `store.add` 抛原始异常 → `IngestionError`（校验 `cause` 保留且不泄漏）、`KnowledgeError` 不被二次包装、HTTP 层用真实 `IngestionService` + 失败 `VectorStore` 断言 `error: ingestion_failed`。原有 `test_p2_hardening.py:221` 用 FakeIngestion 直接抛异常，绕过了 `store.add`，因此一直没覆盖真实路径。测试 223 → **226 passed, 1 skipped**。
 
 ## 高：Office 上传声称支持，默认安装下必定失败（已修复）
 
@@ -77,7 +84,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 
 审查时另有一条旁路未被记录：`get_database_info()` 统计失败时把 `str(e)` 写入成功响应的 `database_info.error`，属于 200 响应里的泄漏，一并改为固定文案。
 
-## 中：Embedding / 写入失败的 `error` 码与文档不符
+## 中：Embedding / 写入失败的 `error` 码与文档不符（已修复）
 
 `docs/api.md:65` 写"加载、切分或 **Embedding** 失败会抛 `IngestionError`，接口返回 `error: ingestion_failed`"。实际只有前两者成立：
 
@@ -88,7 +95,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 
 对使用方的影响：按 `ingestion_failed` 做重试/提示逻辑的客户端，接不到 embedding 故障这一类最常见的失败。
 
-建议：要么在 `ingest_file` 把 `store.add` 的异常也包成 `IngestionError`（语义更对：入库阶段失败），要么把文档的枚举改成"加载、切分失败 → `ingestion_failed`；Embedding/写入失败 → `internal_error`"。
+建议（二选一）：A. 在 `ingest_file` 把 `store.add` 的异常也包成 `IngestionError`（语义更对：入库阶段失败）；B. 把文档的枚举改成两分法。→ 本次按 **A** 执行，理由与改动见修复记录 ⑤；`docs/api.md` 的枚举和错误码表已同步。
 
 ## 中：`backend/document_loader.py` 是 350 行死代码（已删除）
 
@@ -160,7 +167,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 | HTTP API 6 个端点 + Vue 单页对话界面 | 通，浏览器实测过 |
 | 只读 MCP server（1 个工具）+ harness 内置工具 | 双路径均实测 |
 | 评测框架：4 后端（词法 / 向量 / hybrid / +rerank）、拒答策略对比、阈值扫描 | 通，报告齐全 |
-| 测试 223 passed / 1 skipped | 通 |
+| 测试 226 passed / 1 skipped | 通 |
 
 半成品：
 
@@ -172,7 +179,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 建议的下一步顺序（按性价比，与"不过度设计"的约定一致）：
 
 1. ~~修两个高优先级漂移：Office 依赖与 `.doc` 白名单、启动 fail-fast~~ —— 已完成。
-2. ~~把 `/query` 的错误安全化推广到另外三个端点~~、~~删除 `document_loader.py`~~ —— 均已完成（错误安全化还补齐了 `get_database_info` 成功响应里的旁路泄漏）。剩余：`DEFAULT_TOP_K` 去重；确定 embedding 失败的 `error` 码归属（改代码或改文档，二者择一）。
+2. ~~把 `/query` 的错误安全化推广到另外三个端点~~、~~删除 `document_loader.py`~~、~~确定 embedding 失败的 `error` 码归属~~ —— 均已完成（错误安全化补齐了 `get_database_info` 成功响应里的旁路泄漏；类别码按方案 A 包装 `store.add`）。剩余：`DEFAULT_TOP_K` 去重。
 3. 查询改写实验（评测驱动）：剩余 2 条漏召都是口语化问法，改写比继续堆精排更对症。
 4. 生产化（认证、异步、多租户）继续后置，除非要在面试里展示"能上线"的部分。
 

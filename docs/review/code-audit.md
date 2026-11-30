@@ -11,7 +11,7 @@
 - 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
   ```
   conda run -n multi-turn-task-agent python -m pytest -q
-  # 223 passed, 1 skipped（1 条 langchain-community 停用警告）
+  # 226 passed, 1 skipped（1 条 langchain-community 停用警告）
   ```
   `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
 - 范围约定：本项目定位为功能闭环、可展示的原型；认证、多租户、ACL、异步 Worker、对象存储、容器化与 CI 等生产化能力暂缓，因此 P2-1 / P2-5 / P2-8 不做。
@@ -28,7 +28,7 @@
 | P2-2 | 已修复 | `k` 在 HTTP 与 MCP 入口统一校验为 `1`–`20` 的整数，非整数或越界返回 400 |
 | P2-3 | 已修复 | `max_results` 在 `RetrievalService.search_sync` 中真正截断，评测侧显式放开候选数 |
 | P2-4 | 已修复 | `classify_question()` 改为措辞启发式标签，只作展示，不参与检索决策 |
-| P2-6 | 已修复 | 加载/切分/Embedding 失败抛 `IngestionError`，不再吞异常返回空结果或原文 |
+| P2-6 | 已修复 | 加载/切分/Embedding/写入失败抛 `IngestionError`：`IngestionService.ingest_file` 包装 `store.add` 的底层 SDK 异常（`KnowledgeError` 原样透传），不再吞异常返回空结果或原文；HTTP 层统一返回 `error: ingestion_failed` |
 | P2-7 | 已修复 | 阈值可通过 `SIMILARITY_THRESHOLD` 配置（默认 0.5），非法值回退默认 |
 | P2-9 | 已修复（提示词层） | 生成端改为只依据参考资料作答、资料不足时明确拒答；检索层仍无独立低分拒答策略 |
 | P2-1 / P2-5 / P2-8 | 暂缓 | 集合名校验、client 复用与 timeout、前端 API 地址配置属生产化/运维项，当前阶段不做 |

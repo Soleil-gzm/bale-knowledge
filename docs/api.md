@@ -62,7 +62,7 @@ curl -X POST http://127.0.0.1:5000/api/vector/upload_file \
 
 - 文件保存到独立临时目录，成功或失败后都会清理。
 - 加载 → 递归切分 → Embedding → 写入 Milvus 全部在请求内同步完成。
-- 加载、切分或 Embedding 失败会抛 `IngestionError`，接口返回 `error: ingestion_failed` 与安全 `message`，不再静默返回空结果。
+- 加载、切分、Embedding 或写入 Milvus 失败都会抛 `IngestionError`，接口返回 `error: ingestion_failed` 与安全 `message`，不再静默返回空结果；原始异常只写服务端日志。
 - 未产生任何文本块时返回 500（`文件处理失败`）。
 - 没有去重：同一文件重复上传会产生重复块。
 
@@ -70,7 +70,7 @@ curl -X POST http://127.0.0.1:5000/api/vector/upload_file \
 |---|---|
 | `400` | 服务未初始化、缺少 `file` 字段、文件名为空、扩展名不在白名单（含旧版 `.doc`/`.xls`） |
 | `413` | `Content-Length` 超过 20 MiB |
-| `500` | 解析、切分、Embedding 或写入失败；领域异常响应带 `error: ingestion_failed`，未预期异常带 `error: internal_error` |
+| `500` | 解析、切分、Embedding 或写入失败统一为 `error: ingestion_failed`；服务层其他未预期异常为 `error: internal_error` |
 
 ## 4. 相似度检索
 
@@ -187,6 +187,7 @@ curl -X POST http://127.0.0.1:5000/api/vector/query \
 
 | `error` | 含义 |
 |---|---|
+| `ingestion_failed` | 入库阶段失败（文档加载、切分、Embedding 或向量库写入） |
 | `retrieval_failed` | 检索阶段失败（向量库或 embedding 不可用） |
 | `generation_failed` | 生成阶段失败（LLM 上游不可用或返回异常） |
 | `internal_error` | 请求处理中的未预期异常 |
