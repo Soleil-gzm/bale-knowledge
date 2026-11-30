@@ -87,7 +87,9 @@
 
 **已实现**：Flask Blueprint + Vue 3/Vite；Milvus + pymilvus 向量检索与多集合管理；DashScope / OpenAI 兼容客户端 + Embedding；PDF/DOCX/XLSX 解析 + LangChain 切分；等值 metadata 过滤；块/文档级引用定位；DDD 分层 + Protocol 端口 + 组合根依赖注入；pytest 契约测试 + Fake 适配器 + 兼容门面。
 
-**未实现**：BM25 + 向量 + RRF 多路召回；Cross-Encoder 级联重排；golden set 与 Recall@k 评测。
+**评测基础设施**：已有 golden set 评测框架（`eval/`），含 14 块合成语料、20 条五类标注问题、Recall@k/MRR/nDCG/拒答准确率与阈值扫描，默认离线词法 backend；真实 Milvus backends 待服务端就绪后接入同一数据集。
+
+**未实现**：BM25 + 向量 + RRF 多路召回；Cross-Encoder 级联重排；基于真实向量召回的评测结论。
 
 ## 5. 与上游 Agent 的集成契约
 
