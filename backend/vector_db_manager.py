@@ -48,6 +48,9 @@ MILVUS_INDEX_PARAMS = {
     "params": {"M": 16, "efConstruction": 200},
 }
 
+# 集合统计失败时对外只给固定文案，不回显上游异常（可能含 Milvus 地址或本地路径）。
+COLLECTION_STATS_ERROR = "集合统计暂时不可用"
+
 
 class VectorDatabaseManager:
     """向量数据库管理器 (Milvus后端)"""
@@ -500,7 +503,7 @@ class VectorDatabaseManager:
                 info["document_count"] = 0
         except Exception as e:
             logger.error(f"获取Milvus集合信息失败: {e}")
-            info["error"] = str(e)
+            info["error"] = COLLECTION_STATS_ERROR
 
         return info
 

@@ -54,6 +54,29 @@ class StartupError(RuntimeError):
     """
 
 
+def failure_response(exc: Exception, *, context: str):
+    """把服务异常归一化为不泄漏内部细节的 500 JSON。
+
+    五个端点共用这一处，避免「有的端点回显 str(exc)、有的不回显」的口径漂移：
+    领域异常保留类别码与安全文案；其余异常统一为 internal_error，
+    原始异常只经 logger.exception 写服务端日志。
+    """
+    if isinstance(exc, KnowledgeError):
+        logger.error("%s失败 [%s]: %r", context, exc.code, exc.cause)
+        return jsonify({
+            'success': False,
+            'error': exc.code,
+            'message': str(exc),
+        }), 500
+
+    logger.exception("%s未预期异常", context)
+    return jsonify({
+        'success': False,
+        'error': KnowledgeError.code,
+        'message': KnowledgeError.public_message,
+    }), 500
+
+
 def init_vector_system(
     milvus_host: str = None,
     milvus_port: str = None,
@@ -141,20 +164,8 @@ def upload_file():
             'message': f'文件上传并处理成功: {filename}',
             'database_info': db_info
         })
-    except KnowledgeError as exc:
-        logger.error("文件入库失败 [%s]: %r", exc.code, exc.cause)
-        return jsonify({
-            'success': False,
-            'error': exc.code,
-            'message': str(exc),
-        }), 500
-    except Exception:
-        logger.exception("文件上传API错误")
-        return jsonify({
-            'success': False,
-            'error': KnowledgeError.code,
-            'message': KnowledgeError.public_message,
-        }), 500
+    except Exception as exc:
+        return failure_response(exc, context="文件入库")
 
 
 @vector_bp.route('/query', methods=['POST'])
@@ -188,22 +199,8 @@ def query_documents():
             namespace=collection_name,
             filter_expression=data.get('filter_expression'),
         )
-    except KnowledgeError as exc:
-        # 领域异常带类别码与安全文案；真实原因只在 cause/日志里。
-        logger.error("查询失败 [%s]: %r", exc.code, exc.cause)
-        return jsonify({
-            'success': False,
-            'error': exc.code,
-            'message': str(exc),
-        }), 500
-    except Exception:
-        # 未预期异常不回显 str(exc)，避免泄漏内部细节。
-        logger.exception("查询API未预期异常")
-        return jsonify({
-            'success': False,
-            'error': KnowledgeError.code,
-            'message': KnowledgeError.public_message,
-        }), 500
+    except Exception as exc:
+        return failure_response(exc, context="查询")
 
     return jsonify({
         'success': True,
@@ -224,41 +221,35 @@ def search_similar():
             'message': '向量系统未初始化'
         }), 400
 
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or 'query' not in data or 'collection_name' not in data:
+        return jsonify({
+            'success': False,
+            'message': '请提供 query 和 collection_name 参数'
+        }), 400
+
+    query = data['query']
+    collection_name = data['collection_name']
     try:
-        data = request.get_json()
-        if not data or 'query' not in data or 'collection_name' not in data:
-            return jsonify({
-                'success': False,
-                'message': '请提供 query 和 collection_name 参数'
-            }), 400
+        k = validate_top_k(data.get('k', DEFAULT_TOP_K))
+    except ValueError as exc:
+        return jsonify({'success': False, 'message': str(exc)}), 400
 
-        query = data['query']
-        collection_name = data['collection_name']
-        try:
-            k = validate_top_k(data.get('k', DEFAULT_TOP_K))
-        except ValueError as exc:
-            return jsonify({'success': False, 'message': str(exc)}), 400
-
-        # 执行相似性搜索
+    try:
         results = services.retrieval.search_sync(
             query,
             top_k=k,
             namespace=collection_name,
             filter_expression=data.get('filter_expression'),
         )
+    except Exception as exc:
+        return failure_response(exc, context="搜索")
 
-        return jsonify({
-            'success': True,
-            'query': query,
-            'results': [serialize_hit(hit) for hit in results]
-        })
-
-    except Exception as e:
-        logger.error(f"搜索API错误: {str(e)}")
-        return jsonify({
-            'success': False,
-            'message': f'搜索失败: {str(e)}'
-        }), 500
+    return jsonify({
+        'success': True,
+        'query': query,
+        'results': [serialize_hit(hit) for hit in results]
+    })
 
 
 @vector_bp.route('/collection_info', methods=['GET'])
@@ -280,17 +271,13 @@ def get_collection_info():
 
     try:
         db_info = services.collections.info(collection_name)
-        return jsonify({
-            'success': True,
-            'database_info': db_info
-        })
+    except Exception as exc:
+        return failure_response(exc, context="获取集合信息")
 
-    except Exception as e:
-        logger.error(f"数据库信息API错误: {str(e)}")
-        return jsonify({
-            'success': False,
-            'message': f'获取数据库信息失败: {str(e)}'
-        }), 500
+    return jsonify({
+        'success': True,
+        'database_info': db_info
+    })
 
 
 @vector_bp.route('/clear_collection', methods=['POST'])
@@ -303,8 +290,8 @@ def clear_collection():
             'message': '向量系统未初始化'
         }), 400
 
-    data = request.get_json()
-    if not data or 'collection_name' not in data:
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or 'collection_name' not in data:
         return jsonify({
             'success': False,
             'message': '请提供 collection_name 参数'
@@ -314,23 +301,19 @@ def clear_collection():
 
     try:
         cleared = services.collections.clear(collection_name)
-        if not cleared:
-            return jsonify({
-                'success': False,
-                'message': f"集合 '{collection_name}' 不存在"
-            }), 404
+    except Exception as exc:
+        return failure_response(exc, context="清空集合")
 
-        return jsonify({
-            'success': True,
-            'message': f"集合 '{collection_name}' 已清空"
-        })
-
-    except Exception as e:
-        logger.error(f"清空数据库API错误: {str(e)}")
+    if not cleared:
         return jsonify({
             'success': False,
-            'message': f'清空数据库失败: {str(e)}'
-        }), 500
+            'message': f"集合 '{collection_name}' 不存在"
+        }), 404
+
+    return jsonify({
+        'success': True,
+        'message': f"集合 '{collection_name}' 已清空"
+    })
 
 
 # 错误处理
@@ -346,6 +329,7 @@ def not_found(error):
 def internal_error(error):
     return jsonify({
         'success': False,
+        'error': KnowledgeError.code,
         'message': '服务器内部错误'
     }), 500
 
