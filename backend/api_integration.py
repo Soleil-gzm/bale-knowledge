@@ -102,6 +102,7 @@ def upload_file():
             chunk_count = services.ingestion.ingest_file(
                 str(file_path),
                 namespace=collection_name,
+                source_name=filename,
             )
             if not chunk_count:
                 return jsonify({'success': False, 'message': '文件处理失败'}), 500

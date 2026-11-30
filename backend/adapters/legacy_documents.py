@@ -20,14 +20,16 @@ class LegacyDocumentProcessor:
     def __init__(self, manager: VectorDatabaseManager):
         self.manager = manager
 
-    def load_and_split(self, file_path: str) -> list[Chunk]:
+    def load_and_split(self, file_path: str, *, source_name: str | None = None) -> list[Chunk]:
         documents = self.manager.load_document(file_path)
         split_documents = self.manager.split_documents(documents)
         document_id = document_id_for(file_path)
+        # 上传走临时目录，内部路径在请求结束后即失效；引用展示改用原始文件名。
+        source = source_name or file_path
         chunks = []
         for index, document in enumerate(split_documents):
             metadata = dict(document.metadata)
-            metadata.setdefault("source", file_path)
+            metadata["source"] = source
             metadata["document_id"] = metadata.get("document_id") or document_id
             metadata["chunk_id"] = chunk_id_for(document_id, index)
             chunks.append(Chunk(content=document.page_content, metadata=metadata))

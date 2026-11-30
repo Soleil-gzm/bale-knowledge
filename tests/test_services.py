@@ -12,9 +12,11 @@ class FakeProcessor:
     def __init__(self, chunks):
         self.chunks = chunks
         self.paths = []
+        self.source_names = []
 
-    def load_and_split(self, file_path):
+    def load_and_split(self, file_path, *, source_name=None):
         self.paths.append(file_path)
+        self.source_names.append(source_name)
         return self.chunks
 
 

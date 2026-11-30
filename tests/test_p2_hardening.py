@@ -220,7 +220,7 @@ def test_get_embedding_raises_instead_of_returning_empty(monkeypatch):
 
 def test_upload_maps_ingestion_error_to_coded_response(monkeypatch):
     class FailingIngestion:
-        def ingest_file(self, file_path, *, namespace):
+        def ingest_file(self, file_path, *, namespace, source_name=None):
             raise IngestionError(cause=RuntimeError("secret-detail"))
 
     monkeypatch.setattr(

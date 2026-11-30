@@ -64,6 +64,18 @@ def test_legacy_document_processor_reuses_loading_and_splitting():
     ]
 
 
+def test_legacy_document_processor_prefers_readable_source_name():
+    manager = FakeManager()
+    manager.loaded = [Document(page_content="loaded")]
+    manager.split = [Document(page_content="chunk", metadata={"source": "/tmp/upload-x7/guide.txt"})]
+    processor = LegacyDocumentProcessor(manager)
+
+    chunks = processor.load_and_split("/tmp/upload-x7/guide.txt", source_name="guide.txt")
+
+    # 临时路径在请求结束后失效，引用应展示原始文件名。
+    assert chunks[0].metadata["source"] == "guide.txt"
+
+
 def test_milvus_vector_store_converts_documents_and_delegates_operations():
     manager = FakeManager()
     manager.search_results = [(

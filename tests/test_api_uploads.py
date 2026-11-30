@@ -12,12 +12,14 @@ class FakeIngestion:
     def __init__(self):
         self.file_path = None
         self.namespace = None
+        self.source_name = None
         self.content = None
         self.chunk_count = 1
 
-    def ingest_file(self, file_path, *, namespace):
+    def ingest_file(self, file_path, *, namespace, source_name=None):
         self.file_path = file_path
         self.namespace = namespace
+        self.source_name = source_name
         self.content = Path(file_path).read_bytes()
         return self.chunk_count
 
@@ -60,6 +62,7 @@ def test_multipart_upload_uses_temporary_file(client_and_services, filename):
     }
     assert container.ingestion.content == b"document content"
     assert container.ingestion.namespace == "docs"
+    assert container.ingestion.source_name == filename
     assert Path(container.ingestion.file_path).suffix == Path(filename).suffix
     assert not Path(container.ingestion.file_path).exists()
 
