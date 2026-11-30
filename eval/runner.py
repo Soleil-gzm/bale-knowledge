@@ -164,12 +164,13 @@ def render_markdown(result: EvaluationResult) -> str:
             f"拒答准确率={best.refusal_accuracy:.3f}）。",
             "",
             "> 阈值越高越保守：超纲问题更易拒答，但可回答问题也可能被过滤。",
-            "> 当前默认后端为词法 baseline，指标不代表真实向量召回质量。",
-            "",
-            f"## 失败明细（阈值 {best.threshold:.2f}）",
-            "",
         ]
     )
+    if result.backend_name == "lexical-tfidf":
+        lines.append("> 当前后端为词法 baseline，指标不代表真实向量召回质量。")
+    else:
+        lines.append("> 当前后端为真实向量检索（milvus-lite + 本地 ollama embedding）。")
+    lines.extend(["", f"## 失败明细（阈值 {best.threshold:.2f}）", ""])
 
     failures = [
         r
@@ -194,13 +195,18 @@ def render_markdown(result: EvaluationResult) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="运行 golden set 检索评测")
     parser.add_argument("--dataset", default="eval/fixtures/golden_set.json")
-    parser.add_argument("--backend", choices=("lexical", "milvus"), default="lexical")
+    parser.add_argument(
+        "--backend", choices=("lexical", "milvus", "ollama"), default="lexical"
+    )
     parser.add_argument("--k", type=int, default=5)
     parser.add_argument("--candidate-k", type=int, default=20)
     parser.add_argument("--thresholds", default=",".join(str(t) for t in DEFAULT_THRESHOLDS))
     parser.add_argument("--out", default=None, help="报告输出路径；不指定则打印到标准输出")
     parser.add_argument("--milvus-host", default=None)
     parser.add_argument("--milvus-port", default=None)
+    parser.add_argument("--ollama-model", default="qwen3-embedding:0.6b")
+    parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
+    parser.add_argument("--db-path", default="eval/.milvus-db/eval.db")
     args = parser.parse_args(argv)
 
     golden = load_golden_set(args.dataset)
@@ -213,6 +219,13 @@ def main(argv: list[str] | None = None) -> int:
             args.milvus_host, args.milvus_port
         )
         backend_name = "milvus"
+    elif args.backend == "ollama":
+        from .backends import OllamaMilvusStore
+
+        factory: StoreFactory = lambda: OllamaMilvusStore(
+            args.db_path, model=args.ollama_model, base_url=args.ollama_url
+        )
+        backend_name = "ollama-milvus-lite"
     else:
         factory = LexicalVectorStore
         backend_name = LexicalVectorStore.name

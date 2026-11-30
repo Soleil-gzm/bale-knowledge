@@ -1,16 +1,20 @@
 """评测可插拔检索后端。
 
-两者都实现 backend.domain.ports.VectorStore，评测执行器无需关心差异：
+都实现 backend.domain.ports.VectorStore，评测执行器无需关心差异：
 - LexicalVectorStore：离线、确定性 TF-IDF 余弦检索，默认 baseline，不依赖 Milvus；
-- create_milvus_store：接入真实 Milvus，需自行启动服务并配置 Embedding Provider。
+- OllamaMilvusStore：真实 Milvus 引擎（milvus-lite 本地库）+ 本地 ollama embedding；
+- create_milvus_store：接入网络版 Milvus，需自行启动服务并配置 Embedding Provider。
 """
 
 from __future__ import annotations
 
+import json
 import math
 import re
+import urllib.request
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from backend.domain.models import Chunk, SearchHit
@@ -162,3 +166,155 @@ def create_milvus_store(
         dashscope_api_key=dashscope_api_key,
     )
     return MilvusVectorStore(manager)
+
+
+class OllamaEmbeddings:
+    """调用本地 ollama /api/embed；无外部网络、无 torch 依赖。"""
+
+    def __init__(
+        self,
+        model: str = "qwen3-embedding:0.6b",
+        base_url: str = "http://127.0.0.1:11434",
+        timeout: float = 60.0,
+    ) -> None:
+        self.model = model
+        self.url = f"{base_url.rstrip('/')}/api/embed"
+        self.timeout = timeout
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        payload = json.dumps({"model": self.model, "input": texts}).encode("utf-8")
+        request = urllib.request.Request(
+            self.url, data=payload, headers={"Content-Type": "application/json"}
+        )
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            body = json.loads(response.read().decode("utf-8"))
+        vectors = body.get("embeddings") or []
+        if len(vectors) != len(texts):
+            raise RuntimeError(
+                f"ollama 返回 {len(vectors)} 个向量，期望 {len(texts)} 个"
+            )
+        return vectors
+
+
+class OllamaMilvusStore:
+    """milvus-lite 本地库 + 本地 ollama embedding 的真实向量检索后端。
+
+    每个 namespace 对应一个 collection，字段与主链路一致（content/vector +
+    chunk_id/document_id/source 元数据）。COSINE 距离越大越相似。
+    """
+
+    name = "ollama-milvus-lite"
+
+    def __init__(
+        self,
+        db_path: str = "eval/.milvus-db/eval.db",
+        *,
+        model: str = "qwen3-embedding:0.6b",
+        base_url: str = "http://127.0.0.1:11434",
+        dimension: int | None = None,
+    ) -> None:
+        from pymilvus import DataType, MilvusClient
+
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        self.client = MilvusClient(db_path)
+        self.embeddings = OllamaEmbeddings(model=model, base_url=base_url)
+        self.dimension = dimension
+        self.DataType = DataType
+
+    def _collection(self, namespace: str) -> str:
+        return namespace
+
+    def _ensure_collection(self, namespace: str) -> None:
+        name = self._collection(namespace)
+        if self.client.has_collection(name):
+            return
+        if self.dimension is None:
+            self.dimension = len(self.embeddings.embed(["dimension probe"])[0])
+        schema = self.client.create_schema(auto_id=False, enable_dynamic_field=False)
+        schema.add_field(
+            field_name="id", datatype=self.DataType.VARCHAR, max_length=128, is_primary=True
+        )
+        schema.add_field(
+            field_name="vector", datatype=self.DataType.FLOAT_VECTOR, dim=self.dimension
+        )
+        schema.add_field(field_name="content", datatype=self.DataType.VARCHAR, max_length=65535)
+        schema.add_field(field_name="chunk_id", datatype=self.DataType.VARCHAR, max_length=128)
+        schema.add_field(field_name="document_id", datatype=self.DataType.VARCHAR, max_length=128)
+        schema.add_field(field_name="source", datatype=self.DataType.VARCHAR, max_length=256)
+        index = self.client.prepare_index_params()
+        index.add_index(
+            field_name="vector", index_type="FLAT", metric_type="COSINE", params={}
+        )
+        self.client.create_collection(
+            collection_name=name, schema=schema, index_params=index
+        )
+
+    def add(self, chunks: list[Chunk], *, namespace: str) -> None:
+        if not chunks:
+            return
+        self._ensure_collection(namespace)
+        vectors = self.embeddings.embed([chunk.content for chunk in chunks])
+        rows = []
+        for chunk, vector in zip(chunks, vectors):
+            rows.append(
+                {
+                    "id": str(chunk.metadata["chunk_id"]),
+                    "vector": vector,
+                    "content": chunk.content,
+                    "chunk_id": str(chunk.metadata["chunk_id"]),
+                    "document_id": str(chunk.metadata.get("document_id", "")),
+                    "source": str(chunk.metadata.get("source", "")),
+                }
+            )
+        self.client.insert(collection_name=self._collection(namespace), data=rows)
+
+    def search(
+        self,
+        query: str,
+        *,
+        namespace: str,
+        top_k: int,
+        filter_expression: str | None = None,
+    ) -> list[SearchHit]:
+        name = self._collection(namespace)
+        if not self.client.has_collection(name):
+            return []
+        query_vector = self.embeddings.embed([query])[0]
+        raw = self.client.search(
+            collection_name=name,
+            data=[query_vector],
+            limit=top_k,
+            output_fields=["content", "chunk_id", "document_id", "source"],
+            filter=filter_expression,
+        )
+        hits: list[SearchHit] = []
+        for item in raw[0]:
+            entity = item["entity"]
+            hits.append(
+                SearchHit(
+                    content=entity["content"],
+                    score=float(item["distance"]),
+                    namespace=namespace,
+                    metadata={
+                        "chunk_id": entity["chunk_id"],
+                        "document_id": entity["document_id"],
+                        "source": entity["source"],
+                    },
+                    source=entity["source"],
+                    chunk_id=entity["chunk_id"],
+                    document_id=entity["document_id"],
+                )
+            )
+        return hits
+
+    def info(self, namespace: str) -> dict[str, Any]:
+        name = self._collection(namespace)
+        if not self.client.has_collection(name):
+            return {"namespace": namespace, "chunks": 0}
+        return {"namespace": namespace, "chunks": self.client.get_collection_stats(name)["row_count"]}
+
+    def clear(self, namespace: str) -> bool:
+        name = self._collection(namespace)
+        if self.client.has_collection(name):
+            self.client.drop_collection(name)
+        return True

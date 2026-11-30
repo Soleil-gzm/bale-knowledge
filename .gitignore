@@ -41,3 +41,6 @@ logs/
 
 # Local workspace notes (personal, not part of the project)
 .workbuddy/
+
+# Evaluation runtime artifacts (milvus-lite local database)
+eval/.milvus-db/

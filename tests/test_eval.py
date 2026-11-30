@@ -117,6 +117,36 @@ def test_oracle_achieves_full_recall_and_refusal():
     assert "无失败用例" in render_markdown(result)
 
 
+def test_ollama_milvus_backend_roundtrip(monkeypatch, tmp_path):
+    """用假 embedding 验证 ollama+milvus-lite 的 add/search/clear 链路，不依赖服务。"""
+
+    class FakeEmbeddings:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def embed(self, texts):
+            return [[float(len(text) % 7), 1.0, 0.0, 0.0] for text in texts]
+
+    monkeypatch.setattr("eval.backends.OllamaEmbeddings", FakeEmbeddings)
+    from eval.backends import OllamaMilvusStore
+
+    store = OllamaMilvusStore(str(tmp_path / "test.db"), dimension=4)
+    store.clear("test")
+    store.add(
+        [
+            Chunk(content="内存溢出", metadata={"chunk_id": "c1", "document_id": "d1", "source": "a.md"}),
+            Chunk(content="鉴权配置", metadata={"chunk_id": "c2", "document_id": "d2", "source": "b.md"}),
+        ],
+        namespace="test",
+    )
+    assert store.info("test")["chunks"] == 2
+    hits = store.search("内存", namespace="test", top_k=2)
+    assert {hit.chunk_id for hit in hits} == {"c1", "c2"}
+    assert all("chunk_id" in hit.metadata for hit in hits)
+    assert store.clear("test") is True
+    assert store.info("test")["chunks"] == 0
+
+
 def test_lexical_backend_is_deterministic_and_filters():
     chunks = [Chunk(content="Milvus 查询节点内存溢出", metadata={"chunk_id": "a"})]
     store = LexicalVectorStore()
