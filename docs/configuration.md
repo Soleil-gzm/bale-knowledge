@@ -29,7 +29,7 @@ cp .env.example backend/.env
 |---|---|---|
 | `MILVUS_HOST` | `127.0.0.1` | Milvus 主机 |
 | `MILVUS_PORT` | `19530` | Milvus gRPC 端口 |
-| `MILVUS_URI` | 空 | 设置后改为 URI 连接并忽略 `MILVUS_HOST`/`MILVUS_PORT`；填本地文件路径即使用 milvus-lite（如 `./data/milvus-lite.db`） |
+| `MILVUS_DB_PATH` | 空 | 设置后改为 URI 连接并忽略 `MILVUS_HOST`/`MILVUS_PORT`；填本地文件路径即使用 milvus-lite（如 `./data/milvus-lite.db`） |
 | `COLLECTION_NAME` | `agent_rag` | `VectorDatabaseManager` 的默认集合名 |
 | `EMBEDDING_PROVIDER` | `ollama` | Embedding 提供方：`ollama`（本地）或 `dashscope` |
 | `OLLAMA_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | 本地 ollama Embedding 模型（1024 维） |

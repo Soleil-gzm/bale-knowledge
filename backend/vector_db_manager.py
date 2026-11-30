@@ -87,8 +87,10 @@ class VectorDatabaseManager:
         self.milvus_host = milvus_host or os.getenv("MILVUS_HOST", "127.0.0.1")
         # Ensure port is a string as pymilvus might expect it, or handle int gracefully
         self.milvus_port = str(milvus_port or os.getenv("MILVUS_PORT", "19530"))
-        # milvus-lite 本地库走 uri，无需 Docker；为空时退回 host/port
-        self.milvus_uri = (milvus_uri or os.getenv("MILVUS_URI", "")).strip()
+        # milvus-lite 本地库走 uri，无需 Docker；为空时退回 host/port。
+        # 注意环境变量必须叫 MILVUS_DB_PATH：MILVUS_URI 是 pymilvus 自己的变量，
+        # 它在 import 阶段按 HTTP URL 解析，传本地文件路径会直接抛异常。
+        self.milvus_uri = (milvus_uri or os.getenv("MILVUS_DB_PATH", "")).strip()
         self.collection_name = collection_name or os.getenv("COLLECTION_NAME", "agent_rag")
         self.embedding_model = embedding_model or os.getenv("EMBEDDING_MODEL", "text-embedding-v1")
         self.dashscope_api_key = dashscope_api_key or os.getenv("DASHSCOPE_API_KEY", "")
@@ -224,7 +226,7 @@ class VectorDatabaseManager:
             )
 
     def _connect_to_milvus(self):
-        """连接到Milvus服务；配置了 MILVUS_URI 时连接 milvus-lite 本地库。"""
+        """连接到Milvus服务；配置了 MILVUS_DB_PATH 时连接 milvus-lite 本地库。"""
         try:
             if self.milvus_uri:
                 logger.info("Connecting to Milvus Lite: uri=%s", self.milvus_uri)

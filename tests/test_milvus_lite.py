@@ -1,4 +1,4 @@
-"""MILVUS_URI 连接方式的配置测试（milvus-lite 本地库，无需服务端）。"""
+"""MILVUS_DB_PATH 连接方式的配置测试（milvus-lite 本地库，无需服务端）。"""
 
 from backend import vector_db_manager as vdm
 from backend.vector_db_manager import VectorDatabaseManager
@@ -21,7 +21,7 @@ def test_uri_takes_precedence_over_host_and_port(monkeypatch):
 
 
 def test_uri_can_come_from_env(monkeypatch):
-    monkeypatch.setenv("MILVUS_URI", "./env/x.db")
+    monkeypatch.setenv("MILVUS_DB_PATH", "./env/x.db")
 
     manager = _make_manager(monkeypatch)
 
@@ -30,7 +30,7 @@ def test_uri_can_come_from_env(monkeypatch):
 
 
 def test_blank_uri_falls_back_to_host_and_port(monkeypatch):
-    monkeypatch.setenv("MILVUS_URI", "   ")
+    monkeypatch.setenv("MILVUS_DB_PATH", "   ")
 
     manager = _make_manager(monkeypatch, milvus_host="10.0.0.1", milvus_port=19531)
 
@@ -55,7 +55,7 @@ def test_connect_uses_uri_when_configured(monkeypatch):
 
 
 def test_connect_uses_host_and_port_without_uri(monkeypatch):
-    monkeypatch.delenv("MILVUS_URI", raising=False)
+    monkeypatch.delenv("MILVUS_DB_PATH", raising=False)
     monkeypatch.setattr(
         VectorDatabaseManager, "_init_embeddings", lambda self: setattr(self, "embeddings", object())
     )

@@ -121,10 +121,10 @@ PY
 只想本地跑通与演示时，可以不启动 Milvus 服务，改用 `milvus-lite`（已随 `milvus-lite` 依赖安装，`pymilvus` 直接读取本地文件）。在 `backend/.env` 中写入：
 
 ```dotenv
-MILVUS_URI=./data/milvus-lite.db
+MILVUS_DB_PATH=./data/milvus-lite.db
 ```
 
-设置 `MILVUS_URI` 后会忽略 `MILVUS_HOST` / `MILVUS_PORT`，数据库就是该路径下的本地文件（首次运行自动创建）。适用边界：
+设置 `MILVUS_DB_PATH` 后会忽略 `MILVUS_HOST` / `MILVUS_PORT`，数据库就是该路径下的本地文件（首次运行自动创建）。适用边界：
 
 - 同一时间只能有一个进程打开该文件，Flask 与评测进程不要共用同一个库文件。
 - 适合单机开发、演示和小数据集；多副本、并发写入和运维能力仍需 Milvus Standalone。
