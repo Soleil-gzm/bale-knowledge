@@ -1,0 +1,5 @@
+# Optional: read-only MCP server only.
+# The Flask web app does NOT need this file; install it only when running
+# `python -m backend.mcp_server` or connecting an MCP client.
+-r requirements.txt
+mcp==1.30.0
