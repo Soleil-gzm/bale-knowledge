@@ -27,8 +27,10 @@ load_dotenv(dotenv_path=env_path)
 
 # LangChain and Milvus imports
 from langchain_text_splitters import RecursiveCharacterTextSplitter
-from langchain_community.embeddings import HuggingFaceEmbeddings, DashScopeEmbeddings
+from langchain_community.embeddings import DashScopeEmbeddings
 from langchain_milvus import Milvus
+
+from backend.adapters.ollama_embeddings import OllamaEmbeddings
 from langchain_core.documents import Document
 from langchain_community.document_loaders import (
     TextLoader,
@@ -59,6 +61,9 @@ class VectorDatabaseManager:
                  collection_name: str = None,
                  embedding_model: str = None,
                  dashscope_api_key: str = None,
+                 embedding_provider: str = None,
+                 ollama_model: str = None,
+                 ollama_base_url: str = None,
                  chunk_size: int = 500,
                  chunk_overlap: int = 50):
         """
@@ -70,6 +75,9 @@ class VectorDatabaseManager:
             collection_name: Milvus 集合名称
             embedding_model: DashScope嵌入模型名称
             dashscope_api_key: DashScope API密钥
+            embedding_provider: Embedding 提供方，ollama（默认）或 dashscope
+            ollama_model: 本地 ollama embedding 模型名
+            ollama_base_url: 本地 ollama 服务地址
             chunk_size: 文档切分块大小
             chunk_overlap: 文档切分重叠大小
         """
@@ -79,6 +87,11 @@ class VectorDatabaseManager:
         self.collection_name = collection_name or os.getenv("COLLECTION_NAME", "agent_rag")
         self.embedding_model = embedding_model or os.getenv("EMBEDDING_MODEL", "text-embedding-v1")
         self.dashscope_api_key = dashscope_api_key or os.getenv("DASHSCOPE_API_KEY", "")
+        self.embedding_provider = (
+            embedding_provider or os.getenv("EMBEDDING_PROVIDER", "ollama")
+        ).lower()
+        self.ollama_model = ollama_model or os.getenv("OLLAMA_EMBEDDING_MODEL", "qwen3-embedding:0.6b")
+        self.ollama_base_url = ollama_base_url or os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434")
         self.chunk_size = chunk_size
         self.chunk_overlap = chunk_overlap
 
@@ -155,31 +168,42 @@ class VectorDatabaseManager:
                 stores[self.collection_name] = value
 
     def _init_embeddings(self):
-        """初始化嵌入模型"""
-        try:
-            # 确保 API Key 存在
+        """按配置初始化 Embedding；失败直接抛错，不静默回退到外网模型。"""
+        if self.embedding_provider == "ollama":
+            self.embeddings = OllamaEmbeddings(
+                model=self.ollama_model,
+                base_url=self.ollama_base_url,
+            )
+            try:
+                vector = self.embeddings.embed_query("test")
+            except Exception as exc:
+                raise RuntimeError(
+                    f"本地 ollama Embedding 不可用（{self.ollama_base_url}, "
+                    f"{self.ollama_model}）；请确认 ollama 服务已启动且模型已拉取"
+                ) from exc
+            logger.info(
+                "本地 ollama Embedding 已验证: %s (%d 维)",
+                self.ollama_model,
+                len(vector),
+            )
+        elif self.embedding_provider == "dashscope":
             if not self.dashscope_api_key:
-                 logger.warning("未提供 DashScope API Key，将尝试从环境变量获取")
-                 self.dashscope_api_key = os.environ.get("DASHSCOPE_API_KEY", "")
-
+                raise RuntimeError("使用 dashscope Embedding 必须提供 DASHSCOPE_API_KEY")
             self.embeddings = DashScopeEmbeddings(
                 model=self.embedding_model,
-                dashscope_api_key=self.dashscope_api_key
+                dashscope_api_key=self.dashscope_api_key,
             )
-            # 简单测试 embedding 是否工作
             try:
                 self.embeddings.embed_query("test")
-                logger.info(f"成功加载并验证 DashScope嵌入模型: {self.embedding_model}")
-            except Exception as e:
-                 logger.error(f"DashScope 模型验证失败: {e}")
-                 raise e
-
-        except Exception as e:
-            logger.error(f"加载DashScope模型失败: {e}")
-            logger.warning("使用备用HuggingFace模型")
-            self.embeddings = HuggingFaceEmbeddings(
-                model_name="sentence-transformers/all-MiniLM-L6-v2",
-                model_kwargs={'device': 'cpu'}
+            except Exception as exc:
+                raise RuntimeError(
+                    f"DashScope Embedding 验证失败（{self.embedding_model}）"
+                ) from exc
+            logger.info("DashScope Embedding 已验证: %s", self.embedding_model)
+        else:
+            raise ValueError(
+                f"不支持的 EMBEDDING_PROVIDER: {self.embedding_provider!r}；"
+                "可选 ollama / dashscope"
             )
 
     def _connect_to_milvus(self):
