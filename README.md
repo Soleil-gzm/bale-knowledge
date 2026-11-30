@@ -47,7 +47,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检�
 | 领域契约 | Python `dataclass`、`Protocol`、`asyncio` |
 | 文档与切分 | LangChain Community/Core、RecursiveCharacterTextSplitter |
 | 向量数据库 | Milvus，通过 `pymilvus==3.0.3` 和 `langchain-milvus==0.4.0` 访问 |
-| Embedding | DashScope Embedding；代码保留 HuggingFace 备用初始化路径 |
+| Embedding | 默认本地 ollama（qwen3-embedding:0.6b，1024 维）；可选 DashScope |
 | 生成模型 | OpenAI SDK 3.58.0，兼容 OpenAI-style Base URL |
 | 前端 | Vue 3、Vite 7、Element Plus、Axios、Markdown-it |
 | Node | `^20.19.0 || >=22.12.0` |

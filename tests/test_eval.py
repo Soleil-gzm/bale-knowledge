@@ -124,7 +124,7 @@ def test_ollama_milvus_backend_roundtrip(monkeypatch, tmp_path):
         def __init__(self, *args, **kwargs):
             pass
 
-        def embed(self, texts):
+        def embed_documents(self, texts):
             return [[float(len(text) % 7), 1.0, 0.0, 0.0] for text in texts]
 
     monkeypatch.setattr("eval.backends.OllamaEmbeddings", FakeEmbeddings)

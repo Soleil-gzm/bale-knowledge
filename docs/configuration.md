@@ -30,8 +30,11 @@ cp .env.example backend/.env
 | `MILVUS_HOST` | `127.0.0.1` | Milvus 主机 |
 | `MILVUS_PORT` | `19530` | Milvus gRPC 端口 |
 | `COLLECTION_NAME` | `agent_rag` | `VectorDatabaseManager` 的默认集合名 |
-| `EMBEDDING_MODEL` | `text-embedding-v1` | DashScope Embedding 模型 |
-| `DASHSCOPE_API_KEY` | 空 | 默认 Embedding 认证，同时被生成适配器复用为 LLM Key |
+| `EMBEDDING_PROVIDER` | `ollama` | Embedding 提供方：`ollama`（本地）或 `dashscope` |
+| `OLLAMA_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | 本地 ollama Embedding 模型（1024 维） |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | 本地 ollama 服务地址 |
+| `EMBEDDING_MODEL` | `text-embedding-v1` | DashScope Embedding 模型（仅 provider=dashscope 时生效） |
+| `DASHSCOPE_API_KEY` | 空 | DashScope Embedding 认证；同时被生成适配器复用为 LLM Key |
 | `LLM_BASE_URL` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | OpenAI 兼容生成端点 |
 | `LLM_MODEL` | `qwen-plus` | 生成模型名 |
 | `FLASK_HOST` | 代码默认 `0.0.0.0`；`.env.example` 为 `127.0.0.1` | Flask 监听地址 |
@@ -45,14 +48,17 @@ cp .env.example backend/.env
 
 ## 3. Embedding 与生成模型
 
-### 3.1 默认 DashScope
+### 3.1 默认：本地 ollama
+
+项目原始地基使用 DashScope，失败时回退到 HuggingFace 模型下载；在国内网络下两条路径都不可靠。**当前默认使用本地 ollama**，不需要外网、API Key 或 torch：
 
 ```dotenv
+EMBEDDING_PROVIDER=ollama
+OLLAMA_EMBEDDING_MODEL=qwen3-embedding:0.6b
+OLLAMA_BASE_URL=http://127.0.0.1:11434
 MILVUS_HOST=127.0.0.1
 MILVUS_PORT=19530
 COLLECTION_NAME=agent_rag
-EMBEDDING_MODEL=text-embedding-v1
-DASHSCOPE_API_KEY=sk-...
 LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 LLM_MODEL=qwen-plus
 FLASK_HOST=127.0.0.1
@@ -60,7 +66,17 @@ FLASK_PORT=5000
 FLASK_DEBUG=False
 ```
 
-应用启动时会执行一次 Embedding 验证，并连接 Milvus：Milvus 连接失败会终止启动；Embedding 失败会记录错误并回退到 HuggingFace（见下文），应修复原始错误而不是依赖回退。处理步骤见[快速启动 §12](quickstart.md#12-常见问题排查)，不要通过删除集合绕过。
+前提：ollama 服务已启动，且 `qwen3-embedding:0.6b` 已拉取（`ollama list` 可查）。应用启动时会执行一次 Embedding 验证；服务未启动或模型不存在会**明确报错并终止启动**，不再静默回退到外网模型。
+
+### 3.1b 可选：DashScope
+
+```dotenv
+EMBEDDING_PROVIDER=dashscope
+EMBEDDING_MODEL=text-embedding-v1
+DASHSCOPE_API_KEY=sk-...
+```
+
+未设置 Key 或验证失败时明确报错，不会回退。
 
 ### 3.2 更换生成模型
 
@@ -74,13 +90,11 @@ DASHSCOPE_API_KEY=sk-...   # 这里仍承载 LLM Key
 
 **当前实现没有独立的 `LLM_API_KEY`**，所以即使换用其他生成服务，也必须把对应 Key 写进 `DASHSCOPE_API_KEY`；同一个变量仍用于 Embedding。
 
-### 3.3 Embedding 备用路径
+### 3.3 维度约束
 
-DashScope 初始化或验证失败时，Manager 会记录错误并回退到 HuggingFace `sentence-transformers/all-MiniLM-L6-v2`（CPU）：
-
-- 该路径可能需要额外依赖与模型下载，首次启动会明显变慢。
-- 备用模型维度与 DashScope 模型不同（常见为 384 维 vs 1536 维），**不能与既有集合混写**。
-- 这是故障兜底，不是透明的生产高可用切换；应优先修复显式配置。
+- 本地 ollama 默认模型 `qwen3-embedding:0.6b` 输出 **1024 维**；DashScope `text-embedding-v1` 输出 1536 维。
+- 换用不同 Embedding 模型/提供方后，维度会变化，**必须写入新集合或清空旧集合重建**，否则读写会因维度不匹配失败。
+- 项目不再有 HuggingFace 静默回退：其维度与主路径不同且依赖外网下载，已被本地 ollama 取代。
 
 ### 3.4 集合与向量维度
 
@@ -144,7 +158,9 @@ MILVUS_INTEGRATION=1 python -m pytest -q tests/test_milvus_smoke.py
 | 现象 | 原因 | 处理 |
 |---|---|---|
 | `Connecting to Milvus` 后抛错 | 地址、端口、服务未启动或版本不兼容 | 用快速启动 §4 的连接脚本验证 |
-| DashScope 验证失败并出现 HuggingFace 警告 | Key、模型名、额度或网络异常 | 修复 DashScope 配置；不要把回退当作成功 |
+| `本地 ollama Embedding 不可用` | ollama 服务未启动或模型未拉取 | 确认 `ollama list` 含 `qwen3-embedding:0.6b`，或设置 `OLLAMA_EMBEDDING_MODEL` |
+| `DashScope Embedding 验证失败` | Key、模型名、额度或网络异常 | 修复 DashScope 配置；或改用默认 ollama |
+| `不支持的 EMBEDDING_PROVIDER` | 环境变量值拼写错误 | 只接受 `ollama` / `dashscope` |
 | 启动成功但上传返回 500 | Loader 依赖缺失、文件解析失败或集合维度冲突 | 查看后端 stderr；确认 Office 可选依赖 |
 | 检索分数异常低或为空 | 查询与文档无词义/向量相似性，或阈值 0.5 过滤 | 检查原始分数与集合是否一致 |
 | 前端请求被 CORS 或网络拦截 | API 地址写死为 `localhost:5000` | 修改 `API_BASE` 并重启 Vite |

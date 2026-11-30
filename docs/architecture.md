@@ -193,7 +193,7 @@ Flask 将请求交给 CollectionService，再由 MilvusVectorStore 调用 Manage
 
 `backend/.env` 同时影响 Embedding、LLM 和 Flask。Embedding 模型与既有集合必须保持一致；不同模型或向量维度不能原地混写。
 
-当前 Manager 在 DashScope 初始化失败时保留 HuggingFace `all-MiniLM-L6-v2` 备用路径。该路径可能需要额外依赖和模型下载，并可能产生不同维度，不能视为透明的生产故障切换。
+Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/adapters/ollama_embeddings.py`，走本地 HTTP API，1024 维），可选 `dashscope`。两者初始化时会做一次验证，失败直接报错终止，不再有 HuggingFace 静默回退。生产与评测（`eval/backends.py`）复用同一个 ollama 适配器。
 
 ### 6.3 前端数据
 

@@ -9,12 +9,12 @@
 | Python | 推荐 3.11 | 必需 |
 | pip | 当前稳定版本 | 必需 |
 | Milvus Standalone | 与 `pymilvus==3.0.3` 兼容，可访问 19530 端口 | 后端运行必需 |
-| Embedding Provider | 默认 DashScope API Key 与可用模型 | 正常入库/检索必需 |
+| Embedding Provider | 本地 ollama 服务与 `qwen3-embedding:0.6b` 模型（默认）；或 DashScope API Key | 正常入库/检索必需 |
 | OpenAI-compatible LLM | Base URL、模型和 API Key | 问答必需，纯检索可不调用 |
 | Node.js / npm | `^20.19.0 || >=22.12.0` | 仅前端需要 |
 | Docker | 可用于安装 Milvus | 可选，本项目未提供 Compose 文件 |
 
-默认模型通过远端 API 运行，不需要 GPU。若进入 HuggingFace 备用模型路径，CPU 可以运行，但可能需要额外依赖、模型下载和不同向量维度配置。
+默认使用本地 ollama embedding（`qwen3-embedding:0.6b`，1024 维），无需外网、API Key 或 torch；要求 ollama 服务已启动且模型已拉取。可选切换为 DashScope（需 API Key）。不再有 HuggingFace 模型下载回退路径。
 
 ## 2. 安装后端依赖
 
@@ -63,8 +63,11 @@ cp .env.example backend/.env
 | `MILVUS_HOST` | `127.0.0.1` | Milvus 主机 |
 | `MILVUS_PORT` | `19530` | Milvus gRPC 端口 |
 | `COLLECTION_NAME` | `agent_rag` | 默认集合名称 |
-| `EMBEDDING_MODEL` | `text-embedding-v1` | DashScope Embedding 模型 |
-| `DASHSCOPE_API_KEY` | 无默认值 | 同时用于默认 Embedding 和 LLM 客户端认证 |
+| `EMBEDDING_PROVIDER` | `ollama` | Embedding 提供方：`ollama` / `dashscope` |
+| `OLLAMA_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | 本地 Embedding 模型（1024 维） |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | 本地 ollama 服务地址 |
+| `EMBEDDING_MODEL` | `text-embedding-v1` | DashScope 模型（仅 provider=dashscope 时生效） |
+| `DASHSCOPE_API_KEY` | 无默认值 | DashScope Embedding 认证；同时用于 LLM 客户端认证 |
 | `LLM_BASE_URL` | DashScope compatible-mode URL | OpenAI-compatible Base URL |
 | `LLM_MODEL` | `qwen-plus` | 生成模型名称 |
 | `FLASK_HOST` | `127.0.0.1` | Flask 监听地址 |
@@ -278,15 +281,16 @@ npm run build
 - 检查 Milvus 是否健康、19530 是否映射到本机，以及防火墙/容器网络是否可达。
 - 确认 `backend/.env` 被修改，而不是只修改了 `.env.example`。
 
+### 本地 ollama Embedding 不可用
+
+- 确认 ollama 服务已启动（`ollama list` 能返回模型列表）。
+- 确认 `OLLAMA_EMBEDDING_MODEL` 对应的模型已拉取；默认 `qwen3-embedding:0.6b`。
+- 启动时会明确报错并终止，不再静默回退到外网模型；修复配置后重启即可。
+
 ### DashScope 认证或 Embedding 调用失败
 
-- 检查 `DASHSCOPE_API_KEY`、模型名称、账户额度和网络访问。
-- 启动时的模型验证失败会进入 HuggingFace 备用路径；这可能带来额外下载和依赖问题，不应忽略原始错误。
+- 仅在 `EMBEDDING_PROVIDER=dashscope` 时适用：检查 `DASHSCOPE_API_KEY`、模型名称、账户额度和网络访问；或改回默认 ollama。
 - 不要对同一个已有集合混用不同维度或不同模型的向量。
-
-### HuggingFace 备用模型下载慢或维度不兼容
-
-优先修复显式配置的 DashScope Provider。若确需本地模型，应单独安装对应依赖、确认向量维度，并为新配置使用新集合，不能原地混写。
 
 ### 检索有结果但回答生成失败
 

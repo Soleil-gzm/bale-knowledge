@@ -8,15 +8,14 @@
 
 from __future__ import annotations
 
-import json
 import math
 import re
-import urllib.request
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from backend.adapters.ollama_embeddings import OllamaEmbeddings
 from backend.domain.models import Chunk, SearchHit
 from backend.stores.vector import MilvusVectorStore
 from backend.vector_db_manager import VectorDatabaseManager
@@ -168,32 +167,9 @@ def create_milvus_store(
     return MilvusVectorStore(manager)
 
 
-class OllamaEmbeddings:
-    """调用本地 ollama /api/embed；无外部网络、无 torch 依赖。"""
-
-    def __init__(
-        self,
-        model: str = "qwen3-embedding:0.6b",
-        base_url: str = "http://127.0.0.1:11434",
-        timeout: float = 60.0,
-    ) -> None:
-        self.model = model
-        self.url = f"{base_url.rstrip('/')}/api/embed"
-        self.timeout = timeout
-
-    def embed(self, texts: list[str]) -> list[list[float]]:
-        payload = json.dumps({"model": self.model, "input": texts}).encode("utf-8")
-        request = urllib.request.Request(
-            self.url, data=payload, headers={"Content-Type": "application/json"}
-        )
-        with urllib.request.urlopen(request, timeout=self.timeout) as response:
-            body = json.loads(response.read().decode("utf-8"))
-        vectors = body.get("embeddings") or []
-        if len(vectors) != len(texts):
-            raise RuntimeError(
-                f"ollama 返回 {len(vectors)} 个向量，期望 {len(texts)} 个"
-            )
-        return vectors
+def _embed(embeddings: OllamaEmbeddings, texts: list[str]) -> list[list[float]]:
+    """复用生产 OllamaEmbeddings 的批量接口。"""
+    return embeddings.embed_documents(texts)
 
 
 class OllamaMilvusStore:
@@ -229,7 +205,7 @@ class OllamaMilvusStore:
         if self.client.has_collection(name):
             return
         if self.dimension is None:
-            self.dimension = len(self.embeddings.embed(["dimension probe"])[0])
+            self.dimension = len(_embed(self.embeddings, ["dimension probe"])[0])
         schema = self.client.create_schema(auto_id=False, enable_dynamic_field=False)
         schema.add_field(
             field_name="id", datatype=self.DataType.VARCHAR, max_length=128, is_primary=True
@@ -253,7 +229,7 @@ class OllamaMilvusStore:
         if not chunks:
             return
         self._ensure_collection(namespace)
-        vectors = self.embeddings.embed([chunk.content for chunk in chunks])
+        vectors = _embed(self.embeddings, [chunk.content for chunk in chunks])
         rows = []
         for chunk, vector in zip(chunks, vectors):
             rows.append(
@@ -279,7 +255,7 @@ class OllamaMilvusStore:
         name = self._collection(namespace)
         if not self.client.has_collection(name):
             return []
-        query_vector = self.embeddings.embed([query])[0]
+        query_vector = _embed(self.embeddings, [query])[0]
         raw = self.client.search(
             collection_name=name,
             data=[query_vector],
