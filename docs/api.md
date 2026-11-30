@@ -113,7 +113,7 @@ curl -X POST http://127.0.0.1:5000/api/vector/search \
 ```
 
 - 结果先按 Milvus 相似度返回，再由 `RetrievalService` 过滤低于阈值（默认 `0.5`，可由 `SIMILARITY_THRESHOLD` 覆盖）的命中。
-- `source` / `chunk_id` / `document_id` / `page` 来自入库时注入的 metadata，供引用定位；`page` 仅 PDF 等带页码的文档有值，其余为 `null`。
+- `source` / `chunk_id` / `document_id` / `page` 来自入库时注入的 metadata，供引用定位；`page` 仅 PDF 等带页码的文档有值，其余为 `null`。通过 `/upload_file` 上传时，`source` 记录的是清理后的**原始文件名**（而非请求结束后即失效的临时路径）。
 - 结构化 `filters` 未在 HTTP 暴露；`filter_expression` 只用于旧接口兼容，不适合作为不受信用户的通用过滤语言。
 - 该接口不调用生成模型，可用于区分「检索问题」与「生成问题」。
 
