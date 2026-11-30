@@ -1,0 +1,130 @@
+# 设计与实现漂移审查（2026-11-30）
+
+范围：`backend/`（生产链路）、`eval/`（评测侧）、`frontend/src/`、`docs/`。只读审查，未修改任何代码。
+
+方法：分层依赖方向核对、模块引用扫描、端到端异常路径走查、文档声称与代码逐条对照、默认依赖实测。
+
+## 结论
+
+分层没有漂移：`backend/domain` 不 import 任何外层模块，`backend/services` 只依赖 `domain`，生产代码不 import `eval/`，`RerankVectorStore` / `HybridVectorStore` / `rrf_fuse` 只存在于评测侧。组合根 `composition.py` 是唯一的依赖装配点，没有绕过注入直接 new 适配器的情况。
+
+漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 8 项，其中 2 项会直接让用户踩到。
+
+## 高：Office 上传声称支持，默认安装下必定失败
+
+| 位置 | 声称 | 事实 |
+|---|---|---|
+| `README.md:20`、`docs/quickstart.md:173` | 支持 DOC/DOCX/XLS/XLSX（"需安装相应可选 Loader 依赖"） | `requirements.txt` 里没有 `docx2txt`、`unstructured`，也没给安装命令 |
+| `backend/api_integration.py:26,92` | 白名单放行 `.doc/.docx/.xls/.xlsx` | 全部进入 `load_document`，缺依赖时抛异常 |
+| `backend/vector_db_manager.py:279-282` | `.doc` 与 `.docx` 共用 `Docx2txtLoader` | `docx2txt` 只解析 OOXML，`.doc` 是 OLE 复合文档，即使装了依赖也解不开 |
+
+实测（当前环境）：`UnstructuredExcelLoader` 构造即 `ModuleNotFoundError: No module named 'unstructured'`；`Docx2txtLoader` 在 `load()` 阶段 `import docx2txt`，同样缺失。异常被 `IngestionError` 包成"文档处理失败，请检查文件内容或稍后重试"，**把缺依赖说成文件有问题**。
+
+`tests/` 里没有任何 docx/xlsx/doc 用例，所以这条一直没被暴露。
+
+建议之一（择一）：把 `.doc` 从白名单移除并说明只支持 `.docx`；把 `docx2txt`、`unstructured` 写进 `requirements.txt`（或新增 `requirements-office.txt`）并在 quickstart 给出命令；把 `IngestionError` 的文案区分"依赖缺失"与"文件损坏"。
+
+## 高：启动失败被静默吞掉，服务"起来了但全 400"
+
+`backend/api_integration.py:47-69` 的 `init_vector_system()` 捕获所有异常后只 `logger.error` 并 `return False`；`register_vector_routes()`（同文件 326-335 行）忽略返回值。`backend/server.py:13` 照常完成 `create_app()`。
+
+结果：Milvus 连不上、ollama embedding 不可用、provider 拼错时，Flask 仍然启动成功，所有接口返回 `400 向量系统未初始化`。而 `docs/configuration.md:179` 的「启动失败与排查」表描述的是"启动时报错"（`本地 ollama Embedding 不可用`、`不支持的 EMBEDDING_PROVIDER` 等），实际体验与之不符。
+
+这也削弱了 `_init_embeddings()` 里"失败直接抛错、不静默回退"的设计意图——异常确实抛了，但被上层吞掉。
+
+建议：`register_vector_routes` 在初始化失败时 `raise`（或 `app.config['STARTUP_FAILED']` + 拒绝注册路由），让 `create_app()` 直接失败退出。
+
+## 中：错误信息安全化只覆盖 `/query`
+
+`P1-2` 把 `/query` 改造成不泄漏 `str(exc)`（`api_integration.py:165-178`），但同一文件另外三处仍是原样回显：
+
+- `/search`：`logger.error(f"搜索API错误: {str(e)}")` + `'message': f'搜索失败: {str(e)}'`（230、233 行）
+- `/collection_info`：`'message': f'获取数据库信息失败: {str(e)}'`（262、265 行）
+- `/clear_collection`：`'message': f'清空数据库失败: {str(e)}'`（302、305 行）
+
+Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些都会直接回显给前端。同时 `/search`、`/clear_collection` 用 `request.get_json()`（非 silent），非 JSON 请求会抛 Werkzeug 异常返回 HTML，而 `/query` 已改为 `get_json(silent=True)` + 400 JSON。
+
+`docs/review/code-audit.md:74` 只声称 `/query` 已修复，表述本身没错，但同文件没有记录"其余三处待办"，容易被读成整条链路已安全化。
+
+## 中：`backend/document_loader.py` 是 350 行死代码
+
+全仓库引用扫描（`backend/`、`tests/`、`eval/`）显示该模块零引用。它与 `vector_db_manager.py` 的 `load_document`/`split_documents` 是同一套 Loader 的重复实现，另外还带：
+
+- 模块级 `logging.basicConfig(level=logging.INFO)`，import 即覆盖宿主日志配置；
+- `main()` 演示脚本与教程遗留的 `load_academic_csv`；
+- 支持的扩展名集合（txt/csv/pdf/docx/xlsx）与生产实现一致，没有独有能力。
+
+保留它会让后来者误以为它是加载入口，实际改这里不会影响任何行为。
+
+## 中：默认值在多处硬编码，常量不唯一
+
+`DEFAULT_TOP_K = 5` 定义在 `backend/services/retrieval.py:17`，但同一个 5 还写在：
+
+- `RetrievalService.search_sync(top_k: int = 5)`（同文件 77 行）
+- `RetrievalService.search(top_k: int = 5)`（同文件 117 行）
+- `GenerationService.answer(top_k: int = 5)`（`generation.py:38`）
+- `Retriever.search(top_k: int = 5)` 协议（`domain/retriever.py:17`）
+- `backend/mcp_server.py` 用的是 `DEFAULT_TOP_K`（这一处是对的）
+
+改 `DEFAULT_TOP_K` 时，前四处不会跟着变；`MAX_TOP_K` 与 `MIN_TOP_K` 则只有一处定义，说明这不是有意为之，是遗漏。
+
+## 低：`max_results` 在生产默认配置下恒不触发
+
+`search_sync` 先按 `top_k` 取候选，再 `hits[:self.max_results]`（`retrieval.py:92-99`）。`max_results` 默认 20，而 `top_k` 上限就是 20，所以默认配置下这个截断永远是恒等操作。测试 `test_max_results_truncates_hits_after_threshold` 用 `max_results=3` + `top_k=8` 才能验证到它。
+
+语义实现本身是对的，只是 README:5 的"`max_results` 真正生效"容易让读者以为它默认在限流。
+
+## 低：模块级日志配置污染
+
+`backend/vector_db_manager.py:46` 的 `logging.basicConfig(level=logging.INFO)` 在 import 时执行（`document_loader.py:23` 同样有，且因死代码更没必要）。服务端恰好想开 INFO，但 MCP（stdio）与评测 CLI import 同一模块时会被强制改级别；`backend/mcp_server.py` 自己又配了一遍日志，顺序依赖 import 先后。
+
+## 低：`clear_collection` 的文案与实际动作
+
+`clear_database()` 执行的是 `utility.drop_collection()`（`vector_db_manager.py:505-521`），集合连同索引配置一起删除，下次上传会重建。响应文案是"集合已清空"，`docs/api.md:240` 已明确写"删除整个 Milvus 集合及其中数据"，文档无错，仅文案措辞可能让人以为集合还在。
+
+## 低：文档数字与表述滞后（本次已同步）
+
+- `docs/review/code-audit.md:12` 的测试基线写 `189 passed`，实际 `197 passed, 1 skipped`（新增重排相关 8 项后未同步）→ 已改为 197。
+- `docs/architecture.md:7` 与 `docs/README.md:5` 描述"混合检索只在评测侧"时只提了词法 + 向量 RRF，没提 `Qwen3-Reranker` 重排实验 → 已补全。
+
+## 已核对无漂移的项
+
+- 分层依赖方向：`domain` → 无外层依赖；`services` → 仅 `domain`；`adapters` 可反向依赖 `vectordb_manager`（这是遗留地基，已在架构文档标注）。
+- 评测生产边界：`backend/` 无任何 `import eval`，`HybridVectorStore`/`RerankVectorStore`/`rrf_fuse` 未进组合根。
+- 环境变量：代码读取的 21 个变量与 `.env.example` 一致（`RERANK_MODEL_PATH` 仅评测 CLI 使用，已在 `eval/README.md` 单独说明）。
+- 上传白名单与文档声称的格式集合一致（问题只在依赖与 `.doc` 解析，见高优先级第一条）。
+- `/query` 的错误契约（`success:false` + `error` + 500 + 前端展示 `message`）与 `docs/api.md` 一致。
+- `k` 的 1..20 校验在 HTTP 与 MCP 复用同一组常量。
+
+## 附录：当前阶段与剩余内容
+
+**阶段判断：功能闭环的本地单机版，评测闭环完整，生产化未启动。** 不是"半成品 demo"——上传→切分→入库→检索→带来源生成的主链路、协议集成（MCP / harness 内置工具）、评测回归都是通的；也不是"可上线的服务"——认证、异步、多租户都没做。
+
+已完成（有测试覆盖，可演示）：
+
+| 能力 | 状态 |
+|---|---|
+| 上传 → 解析（TXT/PDF/CSV）→ 切分 → ollama embedding → Milvus 写入 | 通，`/upload_file` 含大小与类型校验 |
+| 单路向量检索 + 相似度阈值 + 结构化 `filters`（服务层） | 通，阈值 0.5 有评测依据 |
+| 带来源生成（OpenAI 兼容，可切 ollama）+ 严格拒答提示词 | 通，失败返回显式错误码 |
+| 多集合并发隔离、块/文档级引用坐标 | 通 |
+| HTTP API 6 个端点 + Vue 单页对话界面 | 通，浏览器实测过 |
+| 只读 MCP server（1 个工具）+ harness 内置工具 | 双路径均实测 |
+| 评测框架：4 后端（词法 / 向量 / hybrid / +rerank）、拒答策略对比、阈值扫描 | 通，报告齐全 |
+| 测试 197 passed / 1 skipped | 通 |
+
+半成品：
+
+- **Office 上传**：白名单与文档都声称支持，默认依赖缺失，必失败（见第一节）。
+- **前端**：功能可用，但 API 地址硬编码、无组件测试、单包 1.25 MB（element-plus 全量引入）。
+- **真实 Milvus Standalone**：只跑过 milvus-lite；19530 当前未监听，standalone 路径未实测。
+
+未开始：认证/多租户/ACL/审批、异步 Worker、SQL 元数据与对象存储、hybrid 与 rerank 生产化、查询改写、忠实度评测、Docker/CI。
+
+建议的下一步顺序（按性价比，与"不过度设计"的约定一致）：
+
+1. 修两个高优先级漂移：Office 依赖与 `.doc` 白名单、启动 fail-fast——改动小、直接提升可信度。
+2. 修中优先级：把 `/query` 的错误安全化推广到另外三个端点；删除 `document_loader.py`。
+3. 查询改写实验（评测驱动）：剩余 2 条漏召都是口语化问法，改写比继续堆精排更对症。
+4. 生产化（认证、异步、多租户）继续后置，除非要在面试里展示"能上线"的部分。
+

@@ -2,7 +2,7 @@
 
 Bale Knowledge 是一个基于 Flask、Vue、LangChain 与 Milvus 的文档检索问答项目：上传文档后完成加载、切分、Embedding 与写入，检索时返回带相似度分数的 `SearchHit`，问答时结合检索证据与 OpenAI 兼容模型生成回答。领域模型、应用服务与外部 SDK 适配器已经解耦，可以脱离 Web 框架单独调用检索。
 
-当前实现是**同步入库 + 单路向量检索**，适合本地开发、协议集成与小规模知识库实验；异步 Worker、生产级混合检索（评测侧已有词法 + 向量 RRF 对照实验）、文档版本与认证授权尚未实现。完整能力与边界见[根 README](../README.md)。
+当前实现是**同步入库 + 单路向量检索**，适合本地开发、协议集成与小规模知识库实验；异步 Worker、生产级混合检索（评测侧已有词法 + 向量 RRF、Qwen3-Reranker 交叉编码器重排两组对照实验）、文档版本与认证授权尚未实现。完整能力与边界见[根 README](../README.md)。
 
 ## 按目标选择阅读路径
 
@@ -29,7 +29,8 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 与 Milvus 的文档检�
 | [architecture.md](architecture.md) | 分层架构、领域契约、数据流、存储与索引、扩展点、安全与测试架构 | 贡献者、评审者 |
 | [development.md](development.md) | 本地开发、分层规则、测试矩阵、扩展方式与提交前检查 | 贡献者 |
 | [review/code-audit.md](review/code-audit.md) | 技术审查：实现阶段评估、缺陷清单、技术栈盘点、集成契约与设计参考 | 评审者、维护者 |
-| [评测指南](../eval/README.md) | Golden set 设计、指标口径、阈值扫描、词法/真实向量基线与混合召回对照实验 | 维护者、评审者 |
+| [review/drift-audit-2026-11-30.md](review/drift-audit-2026-11-30.md) | 设计与实现漂移审查：分层核对、策略落地缺口、死代码与文档一致性 | 评审者、维护者 |
+| [评测指南](../eval/README.md) | Golden set 设计、指标口径、阈值扫描、词法/真实向量基线、混合召回与交叉编码器重排对照实验、拒答策略 | 维护者、评审者 |
 
 ## 写作与维护约定
 
@@ -42,7 +43,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 与 Milvus 的文档检�
 ## 相关入口
 
 - 配置样例：[.env.example](../.env.example)
-- 依赖版本：[requirements.txt](../requirements.txt)、[requirements-dev.txt](../requirements-dev.txt)、[requirements-mcp.txt](../requirements-mcp.txt)、[frontend/package.json](../frontend/package.json)
+- 依赖版本：[requirements.txt](../requirements.txt)、[requirements-dev.txt](../requirements-dev.txt)、[requirements-mcp.txt](../requirements-mcp.txt)、[requirements-rerank.txt](../requirements-rerank.txt)、[frontend/package.json](../frontend/package.json)
 - Flask 路由实现：[backend/api_integration.py](../backend/api_integration.py)
 - MCP server：[backend/mcp_server.py](../backend/mcp_server.py)
 - 组合根：[backend/composition.py](../backend/composition.py)

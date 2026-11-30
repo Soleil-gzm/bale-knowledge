@@ -4,7 +4,7 @@
 
 本文描述 Bale Knowledge 当前可运行代码的实际架构，并区分后续扩展方向。当前系统采用模块化单体：Flask、Vue、LangChain、Milvus 和 OpenAI-compatible 服务共同完成同步文档入库、向量检索与生成问答。
 
-领域模型、应用服务和端口已经从 Web 与外部 SDK 中解耦；SQL 元数据、异步 Worker、生产级混合检索和忠实度评测仍属于后续设计，不属于当前实现（词法 + 向量 RRF 目前只在评测侧做对照实验）。
+领域模型、应用服务和端口已经从 Web 与外部 SDK 中解耦；SQL 元数据、异步 Worker、生产级混合检索和忠实度评测仍属于后续设计，不属于当前实现（词法 + 向量 RRF、`Qwen3-Reranker` 交叉编码器重排目前只在评测侧做对照实验）。
 
 配套文档：[文档索引](README.md)、[快速启动](quickstart.md)、[配置参考](configuration.md)、[API 参考](api.md)、[开发与测试](development.md)。
 
