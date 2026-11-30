@@ -190,7 +190,9 @@ curl -X POST http://127.0.0.1:5000/api/vector/query \
   }'
 ```
 
-响应包含 `answer`、`question_type` 和 `sources`。`sources` 是生成时使用的检索证据，不包含额外的答案置信度。
+成功响应包含 `answer`、`question_type` 和 `sources`。`sources` 是生成时使用的检索证据，不包含额外的答案置信度。
+
+检索或生成失败时返回 HTTP 500、`success: false`、`error` 类别码（`retrieval_failed` / `generation_failed` / `internal_error`）与安全的 `message`，不会把错误文本当作答案返回。错误字段与含义见 [API 参考 §5](api.md#5-生成问答)。
 
 当前提示词允许模型在缺少相关资料时使用通用知识，因此不能把每次回答都视为严格限定于知识库内容的答案。
 

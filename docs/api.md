@@ -6,7 +6,7 @@
 
 - 基础前缀：`http://<host>:<port>/api/vector`
 - 请求与响应均为 JSON（上传接口为 `multipart/form-data`）。
-- 成功响应包含 `"success": true`；业务失败通常返回 `"success": false` 与 `message`。
+- 成功响应包含 `"success": true`；业务失败返回 `"success": false` 与 `message`。`/query` 的失败响应额外带 `error` 类别码，详见[生成问答](#5-生成问答)。
 - 当前**没有认证、授权、限流或集合级 ACL**，CORS 对所有来源开放，只应在本机或可信内网使用。
 - `collection_name` 对应 Milvus 集合名。集合不存在时检索返回空结果，不会自动创建。
 - 检索结果默认经过相似度阈值 `0.5` 过滤；`score` 是向量相似度，不是答案置信度。
@@ -167,12 +167,29 @@ curl -X POST http://127.0.0.1:5000/api/vector/query \
 
 - 上下文按 `参考资料1`、`参考资料2` 拼接；没有命中时向模型传 `(无)`。
 - 系统提示允许模型在资料不足时使用通用知识，并在开头声明。因此**回答不保证限定在知识库内容内**。
-- 生成或检索异常会被 `GenerationService` 捕获，返回 HTTP 200、`success: true`，但 `answer` 是错误文本、`question_type` 为 `错误`、`sources` 为空。排查时应检查 `question_type`，不能只看 `success`。
+- 检索或生成失败不再伪装成答案：服务层抛领域异常，接口返回 `success: false` 与 HTTP 500，并带 `error` 类别码和安全的 `message`。错误响应**不含** `answer` / `sources` 字段，调用方只需判断 `success` 即可区分成功与失败。
+- `message` 是固定安全文案，不含上游异常细节（API Key、Base URL、堆栈）；真实原因只写服务端日志。
+
+失败响应示例：
+
+```json
+{
+  "success": false,
+  "error": "generation_failed",
+  "message": "生成服务暂时不可用，请稍后重试。"
+}
+```
+
+| `error` | 含义 |
+|---|---|
+| `retrieval_failed` | 检索阶段失败（向量库或 embedding 不可用） |
+| `generation_failed` | 生成阶段失败（LLM 上游不可用或返回异常） |
+| `internal_error` | 请求处理中的未预期异常 |
 
 | 状态码 | 触发条件 |
 |---|---|
-| `400` | 服务未初始化、缺少 `question` 或 `collection_name` |
-| `500` | 请求处理中未被服务层捕获的异常 |
+| `400` | 服务未初始化、缺少 `question` 或 `collection_name`、请求体不是 JSON 对象 |
+| `500` | 检索失败、生成失败或未预期异常（响应带 `error` 类别码） |
 
 ## 6. 集合信息与清空
 
@@ -292,6 +309,8 @@ hits = asyncio.run(
 | `SearchHit` | `content`、`score`、`namespace`、`metadata`、`source`、`chunk_id`、`document_id` | 检索证据；`score` 不是置信度 |
 | `Answer` | `answer`、`question_type`、`sources` | 生成结果及其检索来源 |
 | `Chunk` | `content`、`metadata` | 待写入向量存储的文本块 |
+
+`GenerationService.answer()` 成功返回 `Answer`；检索或生成失败抛 [`backend/domain/errors.py`](../backend/domain/errors.py) 中的 `KnowledgeError` 子类，不再返回错误文案伪装的 `Answer`。
 
 领域模型位于 [`backend/domain/models.py`](../backend/domain/models.py)，端口定义位于 [`backend/domain/ports.py`](../backend/domain/ports.py)。
 

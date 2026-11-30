@@ -102,16 +102,16 @@ async def search(
 |---|---|---|
 | `IngestionService` | 编排加载、切分和 VectorStore 写入 | 同步执行，返回写入 Chunk 数；空内容不写库 |
 | `RetrievalService` | 执行检索、相似度阈值过滤、异步接口适配 | 默认阈值 0.5；异步接口使用 `asyncio.to_thread` |
-| `GenerationService` | 组织检索、上下文、问题类型和生成 | 上下文格式为“参考资料 N”；异常返回兼容错误 Answer |
+| `GenerationService` | 组织检索、上下文、问题类型和生成 | 上下文格式为“参考资料 N”；失败抛 `RetrievalError` / `GenerationError`，不再返回伪 `Answer` |
 | `CollectionService` | 集合信息和清空 | 直接委托 VectorStore 端口 |
 
-Service 可在不启动 Flask 的情况下直接实例化。测试通过内存端口实现验证编排逻辑。
+Service 可在不启动 Flask 的情况下直接实例化。测试通过内存端口实现验证编排逻辑。领域异常定义在 `backend/domain/errors.py`，对外只暴露类别码与安全文案，原始异常保留在 `cause` 供日志排查。
 
 ### 4.3 外部适配器
 
 - `LegacyDocumentProcessor` 调用现有 Manager 的 `load_document()` 和 `split_documents()`，并将 LangChain Document 转为 `Chunk`。
 - `MilvusVectorStore` 完成 `Chunk → Document` 和 `Document + score → SearchHit` 转换，同时委托集合操作。
-- `OpenAICompatibleGenerator` 封装 API Key、Base URL、模型名称、提示词和生成异常。
+- `OpenAICompatibleGenerator` 封装 API Key、Base URL、模型名称与提示词；生成失败抛 `GenerationError`，上游异常细节不外泄。
 - `VectorRetriever` 是旧 Python API 的兼容门面，负责把新领域结果转换回旧 `Document` 和 `AnswerResult`。
 
 ## 5. 数据流设计

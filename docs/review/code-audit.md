@@ -21,7 +21,7 @@
 | P1-1 | 已修复 | `filters` 翻译为带白名单/转义的 Milvus 表达式；共享契约测试补齐 filters 场景 |
 | P1-3 | 已修复 | 入库注入稳定 `document_id`/`chunk_id`，HTTP 响应显式暴露定位字段 |
 | P0-3 | 待修复 | Embedding 回退维度校验 |
-| P1-2 | 待修复 | 生成错误仍以 HTTP 200 + `success: true` 返回 |
+| P1-2 | 已修复 | 生成/检索失败改为领域异常显式传播；API 返回 `success: false` + 500 + `error` 码；新增失败路径契约测试 |
 | P2-x | 待评估 | 见第 3 节表格 |
 
 ## 2. 实现阶段评估
@@ -63,6 +63,7 @@
 - `GenerationService.answer` 捕获所有异常，返回 `question_type="错误"` 的 `Answer`；API 一律返回 HTTP 200 + `success: true`。
 - `OpenAICompatibleGenerator.generate` 又把生成异常吞成友好文案，GenerationService 看不到失败。
 - 后果：调用方只看 `success` 会把错误当答案。
+- 已修复：新增 `domain/errors.py`（`KnowledgeError` / `RetrievalError` / `GenerationError`，带 `code` 与安全 `message`，原始异常存 `cause` 只进日志）；生成器与生成服务不再吞异常，成功才返回 `Answer`；`/query` 把领域异常映射为 `success: false` + `error` 类别码 + HTTP 500，未预期异常归一化为 `internal_error` 且不回显 `str(exc)`；错误响应不含 `answer` / `sources`；前端 catch 分支展示后端 `message`。契约测试覆盖成功、三类失败、参数与非 JSON 请求。
 
 **P1-3 · 引用只有文件名，没有可定位坐标**
 - `SearchHit` 定义了 `chunk_id` / `document_id`，`MilvusVectorStore._to_hit` 从 metadata 读取。
