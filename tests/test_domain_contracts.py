@@ -22,6 +22,7 @@ def guarded_import(name, *args, **kwargs):
     return original_import(name, *args, **kwargs)
 
 builtins.__import__ = guarded_import
+from backend.domain.errors import GenerationError, KnowledgeError, RetrievalError
 from backend.domain.models import Answer, Chunk, SearchHit
 from backend.domain.ports import AnswerGenerator, DocumentProcessor, VectorStore
 from backend.domain.retriever import Retriever

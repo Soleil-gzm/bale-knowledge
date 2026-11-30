@@ -1,3 +1,6 @@
+import pytest
+
+from backend.domain.errors import GenerationError, RetrievalError
 from backend.domain.models import Chunk, SearchHit
 from backend.services.collections import CollectionService
 from backend.services.generation import GenerationService
@@ -123,18 +126,52 @@ def test_generation_service_builds_context_and_returns_search_hit_sources():
     )]
 
 
-def test_generation_service_preserves_legacy_error_answer():
+def test_generation_service_raises_retrieval_error_when_search_fails():
     class FailingRetriever:
         def search_sync(self, *args, **kwargs):
-            raise RuntimeError("boom")
+            raise RuntimeError("secret-milvus-detail")
 
     service = GenerationService(FailingRetriever(), FakeGenerator())
 
-    answer = service.answer("question", namespace="docs")
+    with pytest.raises(RetrievalError) as exc_info:
+        service.answer("question", namespace="docs")
 
-    assert answer.answer == "处理问题时出现错误: boom"
-    assert answer.question_type == "错误"
-    assert answer.sources == []
+    assert exc_info.value.code == "retrieval_failed"
+    assert "secret-milvus-detail" not in str(exc_info.value)
+    assert isinstance(exc_info.value.cause, RuntimeError)
+
+
+def test_generation_service_raises_generation_error_when_generator_fails():
+    class FailingGenerator:
+        def generate(self, question, context):
+            raise RuntimeError("secret-llm-key")
+
+    service = GenerationService(
+        RetrievalService(FakeStore()),
+        FailingGenerator(),
+    )
+
+    with pytest.raises(GenerationError) as exc_info:
+        service.answer("question", namespace="docs")
+
+    assert exc_info.value.code == "generation_failed"
+    assert "secret-llm-key" not in str(exc_info.value)
+    assert isinstance(exc_info.value.cause, RuntimeError)
+
+
+def test_generation_service_does_not_rewrap_domain_errors():
+    original = GenerationError(cause=RuntimeError("upstream"))
+
+    class DomainGenerator:
+        def generate(self, question, context):
+            raise original
+
+    service = GenerationService(RetrievalService(FakeStore()), DomainGenerator())
+
+    with pytest.raises(GenerationError) as exc_info:
+        service.answer("question", namespace="docs")
+
+    assert exc_info.value is original
 
 
 def test_collection_service_delegates_info_and_clear():
