@@ -65,6 +65,7 @@ class VectorDatabaseManager:
                  embedding_provider: str = None,
                  ollama_model: str = None,
                  ollama_base_url: str = None,
+                 milvus_uri: str = None,
                  chunk_size: int = 500,
                  chunk_overlap: int = 50):
         """
@@ -79,12 +80,15 @@ class VectorDatabaseManager:
             embedding_provider: Embedding 提供方，ollama（默认）或 dashscope
             ollama_model: 本地 ollama embedding 模型名
             ollama_base_url: 本地 ollama 服务地址
+            milvus_uri: 以 URI 方式连接（如 milvus-lite 本地库 `xxx.db`）；设置后忽略 host/port
             chunk_size: 文档切分块大小
             chunk_overlap: 文档切分重叠大小
         """
         self.milvus_host = milvus_host or os.getenv("MILVUS_HOST", "127.0.0.1")
         # Ensure port is a string as pymilvus might expect it, or handle int gracefully
         self.milvus_port = str(milvus_port or os.getenv("MILVUS_PORT", "19530"))
+        # milvus-lite 本地库走 uri，无需 Docker；为空时退回 host/port
+        self.milvus_uri = (milvus_uri or os.getenv("MILVUS_URI", "")).strip()
         self.collection_name = collection_name or os.getenv("COLLECTION_NAME", "agent_rag")
         self.embedding_model = embedding_model or os.getenv("EMBEDDING_MODEL", "text-embedding-v1")
         self.dashscope_api_key = dashscope_api_key or os.getenv("DASHSCOPE_API_KEY", "")
@@ -116,6 +120,18 @@ class VectorDatabaseManager:
         # 延迟加载：不要在 __init__ 中调用 _load_existing_db，避免启动时连接未就绪或报错
         # self._load_existing_db()
 
+    def _connection_args(self) -> Dict[str, Any]:
+        """传给 langchain_milvus 的连接参数：uri 优先，否则 host/port。
+
+        使用 getattr 兼容以 __new__ 构造的旧调用方（不经过 __init__）。
+        """
+        uri = getattr(self, "milvus_uri", "") or ""
+        if uri:
+            return {"uri": uri}
+        host = getattr(self, "milvus_host", os.getenv("MILVUS_HOST", "127.0.0.1"))
+        port = getattr(self, "milvus_port", os.getenv("MILVUS_PORT", "19530"))
+        return {"host": host, "port": port}
+
     def _ensure_state(self):
         """惰性初始化缓存，兼容以 __new__ 构造的旧调用方。"""
         if not hasattr(self, "_stores"):
@@ -137,14 +153,14 @@ class VectorDatabaseManager:
                 store = Milvus(
                     embedding_function=self.embeddings,
                     collection_name=collection_name,
-                    connection_args={"host": self.milvus_host, "port": self.milvus_port},
+                    connection_args=self._connection_args(),
                 )
             else:
                 store = Milvus.from_documents(
                     documents=documents,
                     embedding=self.embeddings,
                     collection_name=collection_name,
-                    connection_args={"host": self.milvus_host, "port": self.milvus_port},
+                    connection_args=self._connection_args(),
                     index_params=MILVUS_INDEX_PARAMS,
                     drop_old=False,
                 )
@@ -208,8 +224,13 @@ class VectorDatabaseManager:
             )
 
     def _connect_to_milvus(self):
-        """连接到Milvus服务"""
+        """连接到Milvus服务；配置了 MILVUS_URI 时连接 milvus-lite 本地库。"""
         try:
+            if self.milvus_uri:
+                logger.info("Connecting to Milvus Lite: uri=%s", self.milvus_uri)
+                connections.connect("default", uri=self.milvus_uri)
+                logger.info("成功连接到 Milvus Lite: %s", self.milvus_uri)
+                return
             logger.info(f"Connecting to Milvus: host={self.milvus_host}, port={self.milvus_port}")
             connections.connect("default", host=self.milvus_host, port=self.milvus_port)
             logger.info(f"成功连接到Milvus: {self.milvus_host}:{self.milvus_port}")
@@ -225,7 +246,7 @@ class VectorDatabaseManager:
                     self.vectorstore = Milvus(
                         embedding_function=self.embeddings,
                         collection_name=self.collection_name,
-                        connection_args={"host": self.milvus_host, "port": self.milvus_port}
+                        connection_args=self._connection_args()
                     )
                     logger.info(f"成功加载现有Milvus集合: {self.collection_name}")
                 except Exception as e:

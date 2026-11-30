@@ -49,12 +49,14 @@ def create_services(
     milvus_port: str | None = None,
     embedding_model: str | None = None,
     dashscope_api_key: str | None = None,
+    milvus_uri: str | None = None,
 ) -> ServiceContainer:
     manager = VectorDatabaseManager(
         milvus_host=milvus_host,
         milvus_port=milvus_port,
         embedding_model=embedding_model,
         dashscope_api_key=dashscope_api_key,
+        milvus_uri=milvus_uri,
     )
     processor = LegacyDocumentProcessor(manager)
     store = MilvusVectorStore(manager)
