@@ -167,19 +167,19 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 | HTTP API 6 个端点 + Vue 单页对话界面 | 通，浏览器实测过 |
 | 只读 MCP server（1 个工具）+ harness 内置工具 | 双路径均实测 |
 | 评测框架：4 后端（词法 / 向量 / hybrid / +rerank）、拒答策略对比、阈值扫描 | 通，报告齐全 |
-| 测试 226 passed / 1 skipped | 通 |
+| 测试 234 passed / 1 skipped | 通 |
 
 半成品：
 
 - **前端**：功能可用，但 API 地址硬编码、无组件测试、单包 1.25 MB（element-plus 全量引入）。
 - **真实 Milvus Standalone**：只跑过 milvus-lite；19530 当前未监听，standalone 路径未实测。
 
-未开始：认证/多租户/ACL/审批、异步 Worker、SQL 元数据与对象存储、hybrid 与 rerank 生产化、查询改写、忠实度评测、Docker/CI。
+未开始：认证/多租户/ACL/审批、异步 Worker、SQL 元数据与对象存储、hybrid 与 rerank 生产化、查询改写的生产上移（评测侧四组对照已完成，doc2query 为候选）、忠实度评测、Docker/CI。
 
 建议的下一步顺序（按性价比，与"不过度设计"的约定一致）：
 
 1. ~~修两个高优先级漂移：Office 依赖与 `.doc` 白名单、启动 fail-fast~~ —— 已完成。
 2. ~~把 `/query` 的错误安全化推广到另外三个端点~~、~~删除 `document_loader.py`~~、~~确定 embedding 失败的 `error` 码归属~~ —— 均已完成（错误安全化补齐了 `get_database_info` 成功响应里的旁路泄漏；类别码按方案 A 包装 `store.add`）。剩余：`DEFAULT_TOP_K` 去重。
-3. 查询改写实验（评测驱动）：剩余 2 条漏召都是口语化问法，改写比继续堆精排更对症。
+3. ~~查询改写实验（评测驱动）~~ —— 已完成。复核后基线在 0.50 下实为 4 条可回答漏召（其中 2 条口语化 paraphrase）；四组配置见 `eval/reports/query-rewrite.md`。LLM 在线改写救回 `p002`/`p008` 两条口语化问法但抬高整体分数、拒答失效；doc2query 是唯一净收益为正的方案，均未上移生产。
 4. 生产化（认证、异步、多租户）继续后置，除非要在面试里展示"能上线"的部分。
 

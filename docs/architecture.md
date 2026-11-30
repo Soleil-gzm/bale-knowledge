@@ -4,7 +4,7 @@
 
 本文描述 Bale Knowledge 当前可运行代码的实际架构，并区分后续扩展方向。当前系统采用模块化单体：Flask、Vue、LangChain、Milvus 和 OpenAI-compatible 服务共同完成同步文档入库、向量检索与生成问答。
 
-领域模型、应用服务和端口已经从 Web 与外部 SDK 中解耦；SQL 元数据、异步 Worker、生产级混合检索和忠实度评测仍属于后续设计，不属于当前实现（词法 + 向量 RRF、`Qwen3-Reranker` 交叉编码器重排目前只在评测侧做对照实验）。
+领域模型、应用服务和端口已经从 Web 与外部 SDK 中解耦；SQL 元数据、异步 Worker、生产级混合检索和忠实度评测仍属于后续设计，不属于当前实现（词法 + 向量 RRF、`Qwen3-Reranker` 交叉编码器重排、LLM 在线改写 / doc2query 查询改写目前只在评测侧做对照实验）。
 
 配套文档：[文档索引](README.md)、[快速启动](quickstart.md)、[配置参考](configuration.md)、[API 参考](api.md)、[开发与测试](development.md)。
 
@@ -279,7 +279,7 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 
 1. **持久化生命周期**：KnowledgeBase、Document、Chunk、Ingest 状态进入 SQL；原文进入 ObjectStore。
 2. **异步入库**：数据库任务表、Worker 租约、幂等键、Checkpoint、重试和版本化重建。
-3. **混合检索**：BM25 与向量候选、RRF、可选 Rerank；评测侧已有词法 + 向量 RRF 与 `Qwen3-Reranker-0.6B` 交叉编码器两组对照实验（`eval/`），重排的排序收益已验证（MRR +0.068）但拒答只算边际改善，生产上移的前置条件是扩充语料与候选池、为各路分数单独定义阈值口径。
+3. **混合检索与查询改写**：BM25 与向量候选、RRF、可选 Rerank；评测侧已有词法 + 向量 RRF、`Qwen3-Reranker-0.6B` 交叉编码器重排、LLM 在线改写 / doc2query 三组对照实验（`eval/`），重排的排序收益已验证（MRR +0.068）但拒答只算边际改善；查询改写的 doc2query 方案 MRR +0.059 且拒答仅 -0.023，是较接近可上移的候选。生产上移的共同前置条件是扩充语料与候选池、为各路分数单独定义阈值口径——改写会整体抬高 COSINE 分数，必须与阈值重扫一起做。
 4. **检索安全**：Metadata ACL 与 Namespace 隔离、权限先于生成（Service 层已支持等值 `filters`，此处指授权级过滤）。
 5. **证据回答**：TokenBudget、邻近上下文、标准化 Citation、证据不足拒答和成本追踪。
 6. **服务与部署**：在契约稳定后评估 FastAPI、独立 Worker、容器化和Compose。

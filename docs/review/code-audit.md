@@ -11,7 +11,7 @@
 - 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
   ```
   conda run -n multi-turn-task-agent python -m pytest -q
-  # 226 passed, 1 skipped（1 条 langchain-community 停用警告）
+  # 234 passed, 1 skipped（1 条 langchain-community 停用警告）
   ```
   `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
 - 范围约定：本项目定位为功能闭环、可展示的原型；认证、多租户、ACL、异步 Worker、对象存储、容器化与 CI 等生产化能力暂缓，因此 P2-1 / P2-5 / P2-8 不做。
@@ -38,7 +38,7 @@
 | 维度 | 完成度 | 依据 |
 |---|---|---|
 | 工程结构 | 约 70% | 领域/服务/适配器/存储分层、`Protocol` 端口、组合根注入、契约测试、Fake、兼容门面、技术文档 |
-| RAG 能力 | 约 50% | 单路向量检索 + 可配置阈值（默认 0.5）+ 可选低分拒答（默认关闭，实验证明无收益）；评测侧完成混合召回与拒答策略两组对照实验，均未上生产；生成端严格依据资料作答；无 rerank / 查询改写 / 忠实度评测 |
+| RAG 能力 | 约 50% | 单路向量检索 + 可配置阈值（默认 0.5）+ 可选低分拒答（默认关闭，实验证明无收益）；评测侧完成混合召回、拒答策略、交叉编码器重排、查询改写四组对照实验，均未上生产；生成端严格依据资料作答；生产侧无 rerank / 查询改写 / 忠实度评测 |
 | 集成能力 | 内置工具 + MCP 双路径已打通 | `Retriever` 契约同时被 harness 内置只读 HTTP 工具与只读 MCP server 消费；两者端到端验证通过 |
 
 **定性**：架构完善的朴素 RAG 原型。功能闭环（上传→切分→Embedding→Milvus→检索→带来源回答）可用，算法仍处于入门阶段，生产化能力（认证、幂等、版本、异步 worker）基本空白。
@@ -99,15 +99,17 @@
 
 **已实现**：Flask Blueprint + Vue 3/Vite；Milvus + pymilvus 向量检索与多集合管理；DashScope / OpenAI 兼容客户端 + Embedding；PDF/DOCX/XLSX 解析 + LangChain 切分；等值 metadata 过滤；块/文档级引用定位；DDD 分层 + Protocol 端口 + 组合根依赖注入；只读 MCP server（`FastMCP`，单一 `search_knowledge` 工具）；pytest 契约测试 + Fake 适配器 + 兼容门面。
 
-**评测基础设施**：已有 golden set 评测框架（`eval/`），含 **49 块合成语料、42 条五类标注问题**（factual 12 / identifier 7 / comparison 7 / paraphrase 8 / unanswerable 8），支持 Recall@k/MRR/nDCG/拒答准确率与阈值扫描，并提供拒答策略对比（`eval/policies.py`）。三个后端各有一份基线：离线词法（@0.0 Recall 0.941 / 拒答 0.810）、milvus-lite + 本地 ollama 真实向量（@0.5 Recall 0.882 / 拒答 **0.952**）、词法 + 向量 RRF（@0.50–0.90 Recall **0.956** / 拒答 0.857）；三者各有一份叠加 `Qwen3-Reranker-0.6B` 重排的对照报告。
+**评测基础设施**：已有 golden set 评测框架（`eval/`），含 **49 块合成语料、42 条五类标注问题**（factual 12 / identifier 7 / comparison 7 / paraphrase 8 / unanswerable 8），支持 Recall@k/MRR/nDCG/拒答准确率与阈值扫描，并提供拒答策略对比（`eval/policies.py`）。三个后端各有一份基线：离线词法（@0.0 Recall 0.941 / 拒答 0.810）、milvus-lite + 本地 ollama 真实向量（@0.5 Recall 0.882 / 拒答 **0.952**）、词法 + 向量 RRF（@0.50–0.90 Recall **0.956** / 拒答 0.857）；三者各有一份叠加 `Qwen3-Reranker-0.6B` 重排的对照报告，另有四组查询改写对照（`eval/query_rewrite.py`，汇总与复现命令见 `eval/reports/query-rewrite.md`）。
 
-三组对照实验的结论：
+四组对照实验的结论：
 
 1. **混合召回**：语料扩容到 49 块后天花板消失，融合出现可测召回提升（+0.074）且阈值区间更宽，但拒答准确率下降 0.095 —— 融合放大了「超纲问题也能凑出高分命中」。按「验证有效才上生产」的约定未上移（`eval/reports/hybrid-comparison.md`）。
 2. **低分拒答**：固定阈值 0.50，比较「不拒答 / 仅阈值 / 阈值+top1 底线」。加底线只降低有效召回、不改善拒答：漏出去的 2 条超纲问题 top1 为 0.635/0.659，而漏召的可回答问题 top1 高达 0.698，**分数区间重叠**，说明 COSINE 衡量的是「像不像」而非「能不能答」。因此 `ABSTAIN_MIN_SCORE` 能力保留、默认关闭（`eval/reports/abstain-policy.md`）。
 3. **交叉编码器重排**：`Qwen3-Reranker-0.6B` 对 20 条候选做 query-document 联合打分。同为不过滤时 MRR 0.819→0.887、nDCG 0.837→0.891，排序收益确定；同拒答准确率（0.952）下超纲拒答 0.750→0.875、有效召回 0.882→0.899，属边际改善。20 候选单次 265 ms（4060 bf16）、模型 1.2 GB，且重排后 hybrid 与单路结果重合（RRF 的多样性收益被吸收），因此同样只保留在评测侧（`eval/reports/rerank-comparison.md`）。
 
-**未实现（生产侧）**：BM25 + 向量 + RRF 多路召回（评测侧已有对照实验）；Cross-Encoder 级联重排（评测侧已验证排序收益与成本，尚未接生产）；查询改写；忠实度评测。检索层低分拒答已实现但默认关闭。生成端提示词已要求严格依据参考资料作答。
+4. **查询改写**：四条可回答漏召里 2 条是典型口语化 paraphrase。用本地 `qwen2.5:7b` 对比零样本改写、术语感知改写、HyDE、语料派生术语扩展四种探测，前三者无法补出语料专有表述、第四种会同步抬高超纲问题分数；最终只保留「语料片段接地的在线改写」与「逐要点 doc2query 伪问题扩索引」两条接地路线。四组配置（`baseline` / `llm` / `doc2query` / `both`）实测：叠加后 4 条漏召全中、Recall 0.985，但所有改写都把 COSINE 分数整体上移，阈值 0.50 失效；LLM 改写救回 `p002`/`p008` 两条口语化问法，拒答准确率天花板却只有 0.857（基线 0.952）；doc2query MRR +0.059、nDCG +0.044，阈值重扫到 0.60 后拒答 0.929，是唯一净收益为正的方案。按「验证有效才上生产」约定全部只留评测侧（`eval/reports/query-rewrite.md`）。
+
+**未实现（生产侧）**：BM25 + 向量 + RRF 多路召回（评测侧已有对照实验）；Cross-Encoder 级联重排（评测侧已验证排序收益与成本，尚未接生产）；查询改写（评测侧已有对照实验，doc2query 为候选上移方案，需同步重扫阈值）；忠实度评测。检索层低分拒答已实现但默认关闭。生成端提示词已要求严格依据参考资料作答。
 
 ## 5. 与上游 Agent 的集成契约
 

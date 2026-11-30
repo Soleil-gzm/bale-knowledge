@@ -15,6 +15,7 @@
 | `metrics.py` | Recall@k / Precision@k / MRR / nDCG@k 纯函数 |
 | `policies.py` | 拒答策略对比（不拒答 / 仅阈值 / 阈值+低分底线），复用生产判定函数 |
 | `backends.py` | 可插拔检索后端：离线词法 baseline、milvus-lite + ollama、网络版 Milvus、词法 + 向量 RRF 融合、可选交叉编码器重排包装（均仅评测） |
+| `query_rewrite.py` | 查询改写实验后端：LLM 在线多查询改写、doc2query 离线伪问题扩索引（均仅评测，默认关闭） |
 | `../backend/adapters/qwen_reranker.py` | Qwen3-Reranker 适配器；仅在传 `--rerank-model` 时导入，默认不引入 torch 依赖 |
 | `runner.py` | 执行器：阈值扫描、报告渲染、命令行入口 |
 | `reports/` | 运行产出的报告（当前基线结果） |
@@ -56,7 +57,23 @@ conda run -n multi-turn-task-agent python -m eval.runner \
   --recall-k 20 --thresholds 0.0,0.3,0.5,0.6,0.7,0.8,0.9 \
   --db-path eval/.milvus-db/rerank.db \
   --out eval/reports/ollama-rerank.md
+
+# 查询改写实验（需本地 ollama 已拉取 qwen2.5:7b，无新增 pip 依赖）
+conda run -n multi-turn-task-agent python -m eval.runner \
+  --backend ollama --query-rewrite llm \
+  --db-path eval/.milvus-db/qr-llm.db --out data/qr-llm.md
+
+conda run -n multi-turn-task-agent python -m eval.runner \
+  --backend ollama --query-rewrite doc2query \
+  --db-path eval/.milvus-db/qr-d2q.db --out data/qr-doc2query.md
 ```
+
+`--query-rewrite` 支持 `none`（默认）/ `llm` / `doc2query` / `both`：
+`llm` 把问题改写成 2 条检索表述，原问题与改写各查一次并按 `chunk_id`
+取最高 COSINE 分合并；`doc2query` 为每个语料块离线生成最多 4 条伪问题，
+作为额外文档写入索引、命中时映射回原 `chunk_id`。两者都只调本地 ollama
+的 `/api/chat`，**不装新依赖、不下载模型**，且按 query / 语料块缓存，
+多个阈值复用同一次改写。默认关闭时评测行为完全不变。
 
 重排需要 `torch`、`transformers` 与本地 `Qwen3-Reranker-0.6B` 权重（约 1.2 GB），
 依赖清单见根目录 `requirements-rerank.txt`（**不进** `requirements.txt`，默认路径
@@ -87,7 +104,7 @@ transformers，与 embedding 走 ollama 不冲突。`--device cuda` 可显式指
 
 项目原始地基来自教程，默认走 DashScope（需 API Key）并在失败时回退到 HuggingFace Embeddings（需从 `huggingface.co` 下载模型）。国内网络下这两条路径都不可靠。`ollama` 后端走本地服务与已拉取的模型（默认 `qwen3-embedding:0.6b`，1024 维），全程无外部网络、无 torch 依赖，默认评测路径不需要额外安装（只有重排实验例外）。若需容器化，ollama 服务按现有 harness 的 Docker 方式部署。
 
-常用参数：`--backend`（`lexical` / `ollama` / `milvus` / `hybrid`）、`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`、`--policy-threshold`（策略对比所用固定阈值，默认 0.5）、`--abstain-floors`（低分底线候选，留空则不输出策略对比）、`--rerank-model`（提供则启用重排，未传时读 `RERANK_MODEL_PATH`）、`--recall-k`（重排前候选数，默认 20）、`--rerank-batch-size`、`--device`、`--dataset`、`--out`。
+常用参数：`--backend`（`lexical` / `ollama` / `milvus` / `hybrid`）、`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`、`--policy-threshold`（策略对比所用固定阈值，默认 0.5）、`--abstain-floors`（低分底线候选，留空则不输出策略对比）、`--rerank-model`（提供则启用重排，未传时读 `RERANK_MODEL_PATH`）、`--recall-k`（重排前候选数，默认 20）、`--rerank-batch-size`、`--device`、`--query-rewrite`（`none` / `llm` / `doc2query` / `both`）、`--rewrite-model`（默认 `qwen2.5:7b`）、`--dataset`、`--out`。
 
 ## 指标口径
 
@@ -191,6 +208,25 @@ transformers，与 embedding 走 ollama 不冲突。`--device cuda` 可显式指
 
 因此重排**只作为评测实验保留，生产组合根未引用**，与 `HybridVectorStore` 的处置
 一致。推进前置条件：语料扩到千级、候选池扩到 50+ 后复验收益与延迟。
+
+### 查询改写实验（`reports/query-rewrite.md`）
+
+基线在 0.50 下有 4 条可回答漏召（2 条口语化 paraphrase、2 条术语鸿沟/多跳）。
+用本地 `qwen2.5:7b` 对比四组配置：
+
+| 配置 | 阈值 0.00 Recall@5 | MRR@5 | 最高拒答准确率（对应阈值） | 4 条漏召救回 |
+| --- | --- | --- | --- | --- |
+| 基线 | 0.912 | 0.799 | **0.952**（0.50） | 0 |
+| LLM 在线改写 | 0.941 | 0.804 | 0.857（0.70） | 2（`p002`/`p008`） |
+| doc2query 伪问题扩索引 | 0.926 | **0.858** | 0.929（0.60） | 3（`p002`/`f007`/`c007`） |
+| 两者叠加 | **0.985** | 0.822 | 0.833（0.70） | **4** |
+
+结论：
+
+- **口语化的 2 条确实被改好**：`p002`、`p008` 在 0.50 下从漏召变命中（`p008` top1 0.695 → 0.967）。
+- **但所有改写都抬高整体 COSINE 分数**，阈值 0.50 失效（LLM 改写与叠加在此阈值下拒答率 0.000，基线 0.750）。把 query 往语料表述靠，也把超纲问题往语料表述靠——这与低分拒答实验是同一个结构性矛盾。
+- **doc2query 是唯一净收益为正的方案**：MRR +0.059、nDCG +0.044，阈值重扫到 0.60 后拒答 0.929（仅 -0.023），且在线零额外延迟。若将来只上移一个应选它，并同步重扫阈值。
+- 四组配置全部只留评测侧；`--query-rewrite` 默认 `none`。前置探测（zero-shot 改写只是复述、HyDE 编造、术语扩展抬高超纲）详见报告第 2 节。
 
 ## 扩展数据集
 
