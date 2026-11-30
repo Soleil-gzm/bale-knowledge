@@ -16,6 +16,7 @@ from backend.services.retrieval import RetrievalService
 from .backends import LexicalVectorStore
 from .dataset import GoldenCase, GoldenSet, load_golden_set
 from .metrics import mean, ndcg_at_k, precision_at_k, recall_at_k, reciprocal_rank
+from .policies import PolicyCase, compare_policies
 
 DEFAULT_THRESHOLDS = (0.0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
 
@@ -132,7 +133,27 @@ def _aggregate(results: list[CaseResult], threshold: float, k: int) -> Threshold
     )
 
 
-def render_markdown(result: EvaluationResult) -> str:
+def _policy_cases(result: EvaluationResult, threshold: float) -> tuple[float, list[PolicyCase]]:
+    """取最接近目标阈值的评测结果，转成策略对比所需的最小结构。"""
+    actual = min(result.case_results, key=lambda value: abs(value - threshold))
+    cases = [
+        PolicyCase(
+            is_unanswerable=item.case.is_unanswerable,
+            relevant_chunk_ids=item.case.relevant_chunk_ids,
+            chunk_ids=item.retrieved_chunk_ids,
+            scores=item.scores,
+        )
+        for item in result.case_results[actual]
+    ]
+    return actual, cases
+
+
+def render_markdown(
+    result: EvaluationResult,
+    *,
+    policy_threshold: float = 0.5,
+    floors: tuple[float, ...] = (),
+) -> str:
     """渲染为 Markdown 报告，含阈值扫描表与失败明细。"""
     golden = result.golden
     answerable = sum(not case.is_unanswerable for case in golden.cases)
@@ -179,6 +200,33 @@ def render_markdown(result: EvaluationResult) -> str:
         )
     else:
         lines.append("> 当前后端为真实向量检索（milvus-lite + 本地 ollama embedding）。")
+
+    if floors:
+        actual_threshold, cases = _policy_cases(result, policy_threshold)
+        reports = compare_policies(cases, k=result.k, floors=floors)
+        lines.extend(
+            [
+                "",
+                f"## 拒答策略对比（固定阈值 {actual_threshold:.2f}）",
+                "",
+                "| 策略 | 可回答被作答 | 超纲被拒答 | 拒答准确率 | 有效召回@k |",
+                "| --- | --- | --- | --- | --- |",
+            ]
+        )
+        for report in reports:
+            lines.append(
+                f"| {report.name} | {report.answered_answerable:.3f} | "
+                f"{report.rejected_unanswerable:.3f} | {report.refusal_accuracy:.3f} | "
+                f"{report.effective_recall:.3f} |"
+            )
+        lines.extend(
+            [
+                "",
+                "> 「有效召回」对未作答的可回答问题记 0，等价于「既作答又命中」的覆盖率。",
+                "> 低分底线的作用是拦掉「过阈值但证据很弱」的命中；底线过高会连正确证据一起拒掉。",
+            ]
+        )
+
     lines.extend(["", f"## 失败明细（阈值 {best.threshold:.2f}）", ""])
 
     failures = [
@@ -210,6 +258,17 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--k", type=int, default=5)
     parser.add_argument("--candidate-k", type=int, default=20)
     parser.add_argument("--thresholds", default=",".join(str(t) for t in DEFAULT_THRESHOLDS))
+    parser.add_argument(
+        "--policy-threshold",
+        type=float,
+        default=0.5,
+        help="拒答策略对比所使用的固定检索阈值（默认生产值 0.5）",
+    )
+    parser.add_argument(
+        "--abstain-floors",
+        default="",
+        help="低分底线候选，逗号分隔；留空则不输出策略对比",
+    )
     parser.add_argument("--out", default=None, help="报告输出路径；不指定则打印到标准输出")
     parser.add_argument("--milvus-host", default=None)
     parser.add_argument("--milvus-port", default=None)
@@ -220,6 +279,7 @@ def main(argv: list[str] | None = None) -> int:
 
     golden = load_golden_set(args.dataset)
     thresholds = tuple(float(value) for value in args.thresholds.split(",") if value.strip())
+    floors = tuple(float(value) for value in args.abstain_floors.split(",") if value.strip())
 
     if args.backend == "milvus":
         from .backends import create_milvus_store
@@ -257,7 +317,9 @@ def main(argv: list[str] | None = None) -> int:
         thresholds=thresholds,
         backend_name=backend_name,
     )
-    report = render_markdown(result)
+    report = render_markdown(
+        result, policy_threshold=args.policy_threshold, floors=floors
+    )
 
     if args.out:
         output = Path(args.out)
