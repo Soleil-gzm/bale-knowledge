@@ -1,0 +1,116 @@
+# Bale Knowledge 技术审查报告
+
+本报告记录一次针对当前代码的静态审查：实现阶段评估、按严重度排序的缺陷清单、技术栈盘点、与上游 Agent 框架的集成契约，以及主流知识库设计的对照参考。所有结论基于源码与测试，不依赖运行中的外部服务。
+
+## 1. 审查范围与方法
+
+- 审查对象：`backend/` 全部模块、`frontend/src/`、`tests/`、`docs/`、依赖与配置。
+- 方法：逐文件静态阅读 + 契约交叉核对 + pytest 实测 + 语法编译检查。
+- 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
+  ```
+  conda run -n multi-turn-task-agent python -m pytest -q
+  # 35 passed, 1 skipped, 6.47s（1 条 langchain-community 停用警告）
+  ```
+  `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
+
+## 2. 实现阶段评估
+
+| 维度 | 完成度 | 依据 |
+|---|---|---|
+| 工程结构 | 约 70% | 领域/服务/适配器/存储分层、`Protocol` 端口、组合根注入、契约测试、Fake、兼容门面、6 篇技术文档 |
+| RAG 能力 | 约 35% | 单路向量检索 + 固定阈值 0.5；无混合检索 / rerank / 查询改写 / 严格拒答 / 评测集 |
+| 集成能力 | 约 10% | `Retriever` 契约已定义但无消费方；上游 Agent 未接入 |
+
+**定性**：架构完善的朴素 RAG 原型。功能闭环（上传→切分→Embedding→Milvus→检索→带来源回答）可用，算法仍处于入门阶段，生产化能力（认证、幂等、版本、异步 worker）基本空白。
+
+## 3. 代码审查发现
+
+带 `📄` 的是文档已声明的边界，此处仅作索引。其余为本次新发现。
+
+### P0 — 影响正确性与集成
+
+**P0-2 · 多集合并发竞态（并发正确性）**
+- `vector_db_manager.py` 用单个 `self.vectorstore` + `self.collection_name` 表示"当前集合"。
+- `add_documents_to_db` 与 `search` 在目标集合与当前集合不同时会重新加载并覆写这两个实例字段。
+- Flask 默认多线程，两个并发请求操作不同 `collection_name` 会互相踩踏，可能把数据写入错误集合或从错误集合返回结果，且无日志。
+- 修复方向：按集合名缓存 store，或对 Manager 做请求级实例化，消除共享可变状态。
+
+**P0-3 · Embedding 回退维度灾难（运行时崩溃风险）**
+- `_init_embeddings` 在 DashScope 失败时静默切到 `all-MiniLM-L6-v2`（384 维），默认 `text-embedding-v1` 为 1024 维。
+- 集合已按 1024 维建立时，回退后写入/检索会因维度不匹配失败；启动阶段"回退成功"掩盖故障，延迟到首次读写才暴露。
+- 修复方向：回退时拒绝启动，或写入/检索前校验维度并快速失败。
+
+### P1 — 契约与测试一致性
+
+**P1-1 · `filters` 契约分歧被测试盲区掩盖**
+- 领域协议 `Retriever.search(filters=...)` 与 `FakeRetriever` 支持 metadata 等值过滤。
+- 真实 `RetrievalService.search_sync` 遇非空 `filters` 直接抛 `NotImplementedError`；可用的是另一个参数 `filter_expression`。
+- 共享契约测试只覆盖 namespace / top_k / order / 空结果，未覆盖 filters。
+- 后果：按协议 + Fake 编写的调用方切到真实实现即崩。
+
+**P1-2 · 生成错误被包装成成功响应**
+- `GenerationService.answer` 捕获所有异常，返回 `question_type="错误"` 的 `Answer`；API 一律返回 HTTP 200 + `success: true`。
+- `OpenAICompatibleGenerator.generate` 又把生成异常吞成友好文案，GenerationService 看不到失败。
+- 后果：调用方只看 `success` 会把错误当答案。
+
+**P1-3 · 引用只有文件名，没有可定位坐标**
+- `SearchHit` 定义了 `chunk_id` / `document_id`，`MilvusVectorStore._to_hit` 从 metadata 读取。
+- 入库时 `Chunk.metadata` 来自 `LegacyDocumentProcessor`，直接透传 loader 的 metadata（通常只有 `source` / `page`），从未注入 `chunk_id`。
+- 后果：所谓"带参考来源"实际只有文件名 + 文本片段，没有块 ID / 页码 / 行号等可追溯坐标。
+
+### P2 — 健壮性与工程细节
+
+| 编号 | 发现 | 位置 |
+|---|---|---|
+| P2-1 | `collection_name` 未校验直接作为 Milvus 集合名，叠加无认证的 `clear_collection` | `api_integration.py` |
+| P2-2 | `k` 来自 JSON 无范围校验，负值/超大值透传 Milvus | `api_integration.py` |
+| P2-3 | `max_results=10` 定义后从未用于结果截断 | `services/retrieval.py` |
+| P2-4 | `classify_question()` 恒返回"通用查询"，是占位 stub | `services/generation.py` |
+| P2-5 | 每次生成都新建 OpenAI client，无 timeout / max_tokens，`temperature=0.7` 偏高 | `adapters/openai_generator.py` |
+| P2-6 | `load_document` / `get_embedding` 吞异常返回空列表，`split_documents` 吞异常返回原文 | `vector_db_manager.py` |
+| P2-7 | 相似度 0.5 为硬编码硬过滤阈值，未按 embedding 模型校准 📄 | `services/retrieval.py` |
+| P2-8 | 前端 API Base 硬编码 `localhost:5000` 📄 | `RagChat.vue` |
+| P2-9 | 系统提示允许"资料不足时用通用知识回答"，非严格知识库限定模式 📄 | `openai_generator.py` |
+
+## 4. 技术栈盘点
+
+**已实现**：Flask Blueprint + Vue 3/Vite；Milvus + pymilvus 向量检索与多集合管理；DashScope / OpenAI 兼容客户端 + Embedding；PDF/DOCX/XLSX 解析 + LangChain 切分；DDD 分层 + Protocol 端口 + 组合根依赖注入；pytest 契约测试 + Fake 适配器 + 兼容门面。
+
+**未实现**：BM25 + 向量 + RRF 多路召回；Cross-Encoder 级联重排；可用的 metadata 过滤；块/页码级引用；golden set 与 Recall@k 评测。
+
+## 5. 与上游 Agent 的集成契约
+
+检索能力已通过 `domain/retriever.py` 的 `Retriever` 协议暴露为异步契约，但当前无消费方。上游 Agent 框架（如自带 `repo_index` 的代码助手）通常采用同步 `retrieve(query) -> str` 或 MCP 工具契约，因此接入时需做契约适配。
+
+两种做法：
+
+1. **内置 Tool**：实现 `SearchKnowledgeTool`，`execute()` 调 `RetrievalService.search_sync()`，把 `SearchHit` 格式化为带坐标的文本，注册进 ToolRegistry。
+2. **MCP server**：把检索能力包成只暴露 `search` 的 MCP server；上游用现成 MCP 客户端零改动接入。需配置 `read_only: true`，且**不要**暴露 `query` / `upload` / `clear_collection`（避免双重生成与不可逆删库）。
+
+**集成红线**：生成交回 Agent Loop，知识库只做检索；检索结果按不可信输入的信任门禁处理；多集合状态必须先无状态化（P0-2）。
+
+**双源上下文**：`repo_index` 索引当前 workspace 的代码与文本，回答"代码现在长什么样"；外部知识检索覆盖 ADR/PRD、外部 API 手册、runbook/postmortem、跨仓库规范、结构化数据等文档态知识。两者互补而非替代。
+
+## 6. 主流知识库设计参考
+
+2026 年同类系统的代表性定位：Dify（可视化编排平台）、RAGFlow（DeepDoc 深度文档解析）、FastGPT（企业多租户/QA 拆分）、AnythingLLM（本地优先/隐私）、WeKnora（BM25+向量+图谱三路 + 自维护 Wiki）。
+
+共同演进方向：
+
+1. **检索**：单路向量 → 双路混合（BM25+向量+RRF）→ 三路（+图谱）→ Cross-Encoder 精排。
+2. **决策**：Retrieval Pipeline → Retrieval Decision System，先按问题类型路由（简单事实/精确编号/跨文档综合/实时信息/数据计算），再选 Traditional RAG / Keyword+Metadata / Agentic RAG / Tool。
+3. **信任**：引用追溯到页码段落、Metadata 升为一等公民（部门/版本/生效时间/密级）、低分拒答。
+
+本项目处于第 1 阶段（单路向量 + 固定阈值），工程结构优于算法能力。
+
+## 7. 复现与验证
+
+```bash
+conda run -n multi-turn-task-agent python -m pytest -q
+conda run -n multi-turn-task-agent python -m pip check
+```
+
+真实 Milvus 集成：
+```bash
+MILVUS_INTEGRATION=1 conda run -n multi-turn-task-agent python -m pytest -q tests/test_milvus_smoke.py
+```

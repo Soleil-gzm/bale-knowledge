@@ -26,6 +26,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 与 Milvus 的文档检�
 | [api.md](api.md) | HTTP 路由、请求/响应字段、错误语义、Python 服务与异步 Retriever | 接入方、调用方 |
 | [architecture.md](architecture.md) | 分层架构、领域契约、数据流、存储与索引、扩展点、安全与测试架构 | 贡献者、评审者 |
 | [development.md](development.md) | 本地开发、分层规则、测试矩阵、扩展方式与提交前检查 | 贡献者 |
+| [review/code-audit.md](review/code-audit.md) | 技术审查：实现阶段评估、缺陷清单、技术栈盘点、集成契约与设计参考 | 评审者、维护者 |
 
 ## 写作与维护约定
 

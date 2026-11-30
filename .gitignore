@@ -38,3 +38,6 @@ logs/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Local workspace notes (personal, not part of the project)
+.workbuddy/
