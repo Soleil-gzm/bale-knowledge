@@ -282,7 +282,7 @@ def get_collection_info():
 
 @vector_bp.route('/clear_collection', methods=['POST'])
 def clear_collection():
-    """清空集合"""
+    """删除指定集合（含数据与索引配置）；下次上传会按当前 schema 重建。"""
 
     if not services:
         return jsonify({
@@ -302,7 +302,7 @@ def clear_collection():
     try:
         cleared = services.collections.clear(collection_name)
     except Exception as exc:
-        return failure_response(exc, context="清空集合")
+        return failure_response(exc, context="删除集合")
 
     if not cleared:
         return jsonify({
@@ -312,7 +312,7 @@ def clear_collection():
 
     return jsonify({
         'success': True,
-        'message': f"集合 '{collection_name}' 已清空"
+        'message': f"集合 '{collection_name}' 已删除（下次上传会重建）"
     })
 
 

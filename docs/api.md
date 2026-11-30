@@ -228,7 +228,7 @@ curl "http://127.0.0.1:5000/api/vector/collection_info?collection_name=agent_rag
 - 集合不存在时 `document_count` 为 `0`；获取统计失败时 `database_info` 可能包含 `error` 字段，其值是固定文案 `集合统计暂时不可用`，不含 Milvus 地址、本地路径或堆栈。
 - 缺少 `collection_name` 返回 400；服务异常返回 500 并带 `error` 类别码。
 
-### 6.2 清空集合
+### 6.2 删除集合
 
 ```http
 POST /api/vector/clear_collection
@@ -240,11 +240,11 @@ curl -X POST http://127.0.0.1:5000/api/vector/clear_collection \
   -d '{"collection_name": "agent_rag"}'
 ```
 
-**该操作会删除整个 Milvus 集合及其中数据，不可撤销，且没有认证或审批保护。** 仅在确认集合不再需要时执行。
+**该操作调用 `drop_collection()` 删除整个 Milvus 集合（含数据与索引配置），不可撤销，且没有认证或审批保护；下次上传会按当前 schema 重建集合。** 端点名保留 `clear_collection` 以兼容既有调用方，但响应文案按「删除」口径表述。仅在确认集合不再需要时执行。
 
 | 状态码 | 响应 |
 |---|---|
-| `200` | `{"success": true, "message": "集合 'agent_rag' 已清空"}` |
+| `200` | `{"success": true, "message": "集合 'agent_rag' 已删除（下次上传会重建）"}` |
 | `400` | 服务未初始化、缺少 `collection_name`、请求体不是 JSON 对象 |
 | `404` | `{"success": false, "message": "集合 'agent_rag' 不存在"}` |
 | `500` | 删除失败（响应带 `error` 类别码与固定安全文案） |
@@ -325,5 +325,5 @@ hits = asyncio.run(
 - 上传在请求内同步完成，大文件会占用请求线程；没有异步任务或进度查询。
 - 没有幂等键、文档版本、SQL 元数据或对象存储；重复上传与失败重试可能产生重复数据。
 - `filter_expression` 是底层表达式透传，不是安全的用户过滤语言。
-- 清空集合不可逆，也没有审计记录。
+- 删除集合（`clear_collection`）不可逆，也没有审计记录。
 - 接口结构变更时应同步更新本页、[快速启动](quickstart.md)、[README](../README.md)与 Flask 回归测试。

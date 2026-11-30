@@ -84,16 +84,18 @@ async def search(
     *,
     namespace: str,
     filters: dict | None = None,
-    top_k: int = 5,
+    top_k: int = DEFAULT_TOP_K,  # 默认 5，取自 backend/domain/constants.py
 ) -> list[SearchHit]: ...
 ```
+
+`MIN_TOP_K` / `MAX_TOP_K` / `DEFAULT_TOP_K` 统一定义在 `backend/domain/constants.py`：HTTP、MCP、领域协议与应用服务的默认值都引用它，`backend/services/retrieval.py` 沿用原有导出名。
 
 当前真实 `RetrievalService` 支持 `namespace`、`top_k` 和结构化 `filters`。`filters` 的等值条件由 `filters_to_expression()` 翻译为 Milvus 表达式（字段白名单 + 值转义，非法字段或类型直接拒绝），与 `FakeRetriever` 的内存等值过滤语义对齐，便于确定性的契约测试。旧 HTTP API 的字符串 `filter_expression` 仍只通过兼容路径传递，HTTP 层尚未暴露结构化 `filters`。
 
 `backend/domain/ports.py` 定义：
 
 - `DocumentProcessor`：加载并切分内部文件路径。
-- `VectorStore`：写入、检索、集合信息和清空。
+- `VectorStore`：写入、检索、集合信息和删除集合。
 - `AnswerGenerator`：根据问题与上下文生成文本。
 
 ### 4.2 应用服务
@@ -101,9 +103,9 @@ async def search(
 | Service | 核心职责 | 当前行为 |
 |---|---|---|
 | `IngestionService` | 编排加载、切分和 VectorStore 写入 | 同步执行，返回写入 Chunk 数；空内容不写库 |
-| `RetrievalService` | 执行检索、相似度阈值过滤、异步接口适配 | 阈值默认 0.5（可用 `SIMILARITY_THRESHOLD` 覆盖）；`max_results` 截断生效；异步接口使用 `asyncio.to_thread` |
+| `RetrievalService` | 执行检索、相似度阈值过滤、异步接口适配 | 阈值默认 0.5（可用 `SIMILARITY_THRESHOLD` 覆盖）；`max_results` 默认等于 `MAX_TOP_K`（20），默认配置下为恒等操作，只有显式调小才截断；异步接口使用 `asyncio.to_thread` |
 | `GenerationService` | 组织检索、上下文、问题类型和生成 | 上下文格式为“参考资料 N”；可选 `abstain_min_score` 在低分时短路拒答（`should_abstain()`，默认关闭）；失败抛 `RetrievalError` / `GenerationError` |
-| `CollectionService` | 集合信息和清空 | 直接委托 VectorStore 端口 |
+| `CollectionService` | 集合信息与删除集合 | 直接委托 VectorStore 端口 |
 
 Service 可在不启动 Flask 的情况下直接实例化。测试通过内存端口实现验证编排逻辑。领域异常定义在 `backend/domain/errors.py`，对外只暴露类别码与安全文案，原始异常保留在 `cause` 供日志排查。
 
@@ -254,7 +256,7 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 - 文件扩展名和 Loader 检查不能替代完整的恶意文件防护。
 - 同步上传会占用请求进程，大文件和慢模型调用影响吞吐。
 - 没有数据库事务、幂等键或跨 Milvus/元数据的一致性恢复。
-- 清空集合是不可逆操作，当前没有审批流程。
+- 删除集合（`clear_collection`）是不可逆操作，当前没有审批流程。
 
 生产部署前必须增加认证授权、网络限制、反向代理请求限制、密钥管理、审计和适当执行隔离。
 

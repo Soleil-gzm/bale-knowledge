@@ -210,7 +210,7 @@ curl -X POST http://127.0.0.1:5000/api/vector/query \
 
 当前提示词要求模型**只依据检索到的参考资料回答**，资料不足时明确回复无法回答，不再主动使用通用知识补充。需要说明的是，这是提示词层面的约束：检索为空或检索质量差时，模型仍可能给出推测性表述，因此不能把每次回答都当作可验证的知识库结论。
 
-## 8. 查询或清空集合
+## 8. 查询或删除集合
 
 查询集合：
 
@@ -218,7 +218,7 @@ curl -X POST http://127.0.0.1:5000/api/vector/query \
 curl "http://127.0.0.1:5000/api/vector/collection_info?collection_name=agent_rag"
 ```
 
-显式清空集合：
+显式删除集合：
 
 ```bash
 curl -X POST http://127.0.0.1:5000/api/vector/clear_collection \
@@ -226,7 +226,7 @@ curl -X POST http://127.0.0.1:5000/api/vector/clear_collection \
   -d '{"collection_name": "agent_rag"}'
 ```
 
-**清空会删除该集合及其中的数据，且当前接口没有认证或审批保护。仅在确认集合名称和数据不再需要时执行。**
+**该操作会删除集合及其数据与索引配置（不是清空数据后保留集合），下次上传会按当前 schema 重建；当前接口没有认证或审批保护。仅在确认集合名称和数据不再需要时执行。**
 
 ## 9. 使用独立 Python Retriever
 

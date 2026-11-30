@@ -84,7 +84,7 @@ def test_clear_collection_api_passes_collection_name(monkeypatch):
 
     response = client.post("/api/vector/clear_collection", json={"collection_name": "docs"})
     assert response.status_code == 200
-    assert response.get_json() == {"success": True, "message": "集合 'docs' 已清空"}
+    assert response.get_json() == {"success": True, "message": "集合 'docs' 已删除（下次上传会重建）"}
 
     response = client.post("/api/vector/clear_collection", json={"collection_name": "missing"})
     assert response.status_code == 404

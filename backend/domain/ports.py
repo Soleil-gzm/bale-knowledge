@@ -38,7 +38,7 @@ class VectorStore(Protocol):
         ...
 
     def clear(self, namespace: str) -> bool:
-        """显式清空指定命名空间。"""
+        """删除指定命名空间的集合（含数据与索引配置），不可撤销。"""
         ...
 
 

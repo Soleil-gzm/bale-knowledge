@@ -507,7 +507,7 @@ class VectorDatabaseManager:
         return info
 
     def clear_database(self, collection_name: str = None) -> bool:
-        """删除指定集合；仅在调用方明确要求时执行。"""
+        """删除指定集合（含数据与索引配置）；下次上传会按当前 schema 重建。"""
         target_collection = collection_name or self.collection_name
 
         try:
@@ -521,7 +521,7 @@ class VectorDatabaseManager:
             logger.info(f"Milvus集合 '{target_collection}' 已被删除")
             return True
         except Exception:
-            logger.exception("清空Milvus集合失败: %s", target_collection)
+            logger.exception("删除Milvus集合失败: %s", target_collection)
             raise
 
 def main():
