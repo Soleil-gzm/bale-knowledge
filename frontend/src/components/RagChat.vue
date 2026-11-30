@@ -124,6 +124,9 @@
                   <div v-for="(source, sIndex) in msg.sources" :key="sIndex" class="source-item">
                     <div class="source-meta">
                       <span class="index">#{{ sIndex + 1 }}</span>
+                      <span class="source-name" :title="source.source || '未知来源'">
+                        {{ source.source || '未知来源' }}
+                      </span>
                       <span class="score">余弦相似度: {{ source.score.toFixed(4) }}</span>
                     </div>
                     <div class="source-text">{{ source.content }}</div>
@@ -671,10 +674,22 @@ const scrollToBottom = () => {
 .source-meta .index {
   color: #409eff;
   font-weight: bold;
+  white-space: nowrap;
+}
+
+.source-meta .source-name {
+  flex: 1;
+  min-width: 0;
+  margin: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #606266;
 }
 
 .source-meta .score {
   color: #909399;
+  white-space: nowrap;
 }
 
 .source-text {
