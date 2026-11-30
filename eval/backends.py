@@ -336,6 +336,76 @@ def rrf_fuse(
     return merged[:top_k] if top_k is not None else merged
 
 
+class RerankVectorStore:
+    """在任意召回后端之后加一层 cross-encoder 重排。
+
+    两段式：先用底层后端召回 ``recall_k`` 条候选，再用 reranker 对
+    (query, document) 成对打分，按新分数排序后取 ``top_k``。
+
+    ``score`` 是 reranker 的「能回答」概率，语义与 COSINE 不同，阈值需重扫。
+    原始召回分数保留在 ``metadata['retrieval_score']``，便于分析「重排把谁
+    提上来、把谁压下去」。
+
+    评分结果按 ``(query, chunk_id)`` 缓存：同一个 store 实例会在多个阈值下
+    被反复查询，缓存避免对同一批候选重复前向。
+    """
+
+    def __init__(self, base: Any, reranker: Any, *, recall_k: int = 20) -> None:
+        self.base = base
+        self.reranker = reranker
+        self.recall_k = recall_k
+        self.name = f"{getattr(base, 'name', 'unknown')}+rerank"
+        self._cache: dict[tuple[str, str], float] = {}
+
+    def add(self, chunks: list[Chunk], *, namespace: str) -> None:
+        self._cache.clear()
+        self.base.add(chunks, namespace=namespace)
+
+    def _scores(self, query: str, hits: list[SearchHit]) -> list[float]:
+        keys = [str(hit.chunk_id) if hit.chunk_id is not None else hit.content for hit in hits]
+        missing = [
+            (index, hit)
+            for index, (hit, key) in enumerate(zip(hits, keys))
+            if (query, key) not in self._cache
+        ]
+        if missing:
+            fresh = self.reranker.score(query, [hit.content for _, hit in missing])
+            for (index, hit), value in zip(missing, fresh):
+                self._cache[(query, keys[index])] = float(value)
+        return [self._cache[(query, key)] for key in keys]
+
+    def search(
+        self,
+        query: str,
+        *,
+        namespace: str,
+        top_k: int,
+        filter_expression: str | None = None,
+    ) -> list[SearchHit]:
+        candidates = self.base.search(
+            query,
+            namespace=namespace,
+            top_k=max(top_k, self.recall_k),
+            filter_expression=filter_expression,
+        )
+        if not candidates:
+            return []
+        scores = self._scores(query, candidates)
+        reranked = [
+            replace(hit, score=value, metadata={**hit.metadata, "retrieval_score": hit.score})
+            for hit, value in zip(candidates, scores)
+        ]
+        reranked.sort(key=lambda hit: hit.score, reverse=True)
+        return reranked[:top_k]
+
+    def info(self, namespace: str) -> dict[str, Any]:
+        return self.base.info(namespace)
+
+    def clear(self, namespace: str) -> bool:
+        self._cache.clear()
+        return self.base.clear(namespace)
+
+
 class HybridVectorStore:
     """词法 + 向量两路召回 + RRF 融合。
 

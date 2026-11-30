@@ -57,6 +57,7 @@ class EvaluationResult:
     k: int
     reports: tuple[ThresholdReport, ...]
     case_results: dict[float, tuple[CaseResult, ...]]
+    notes: tuple[str, ...] = ()
 
 
 def evaluate(
@@ -67,6 +68,7 @@ def evaluate(
     candidate_k: int = 20,
     thresholds: tuple[float, ...] = DEFAULT_THRESHOLDS,
     backend_name: str = "unknown",
+    notes: tuple[str, ...] = (),
 ) -> EvaluationResult:
     """对每个阈值重建 RetrievalService，跑全量用例并聚合指标。"""
     store = store_factory()
@@ -107,6 +109,7 @@ def evaluate(
         k=k,
         reports=tuple(reports),
         case_results=case_results,
+        notes=notes,
     )
 
 
@@ -168,6 +171,7 @@ def render_markdown(
         f"（可回答 {answerable} / 超纲 {len(golden.cases) - answerable}）",
         f"- 评测位置：k={result.k}，候选数见运行参数",
         f"- 相关性判定：chunk_id 精确匹配；召回/排序指标仅统计可回答用例",
+        *(f"- {note}" for note in result.notes),
         "",
         "## 阈值扫描",
         "",
@@ -191,7 +195,12 @@ def render_markdown(
             "> 阈值越高越保守：超纲问题更易拒答，但可回答问题也可能被过滤。",
         ]
     )
-    if result.backend_name == "lexical-tfidf":
+    if "rerank" in result.backend_name:
+        lines.append(
+            "> 当前后端在召回后接了 Qwen3-Reranker 交叉编码器重排；`score` 是"
+            "「能回答」概率，阈值口径与 COSINE 不可直接比较。"
+        )
+    elif result.backend_name == "lexical-tfidf":
         lines.append("> 当前后端为词法 baseline，指标不代表真实向量召回质量。")
     elif result.backend_name == "hybrid-rrf":
         lines.append(
@@ -275,6 +284,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ollama-model", default="qwen3-embedding:0.6b")
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     parser.add_argument("--db-path", default="eval/.milvus-db/eval.db")
+    parser.add_argument(
+        "--rerank-model",
+        default=None,
+        help="Qwen3-Reranker 本地目录；提供则对候选做交叉编码器重排",
+    )
+    parser.add_argument(
+        "--recall-k", type=int, default=20, help="重排前的召回候选数"
+    )
+    parser.add_argument("--rerank-batch-size", type=int, default=8)
+    parser.add_argument("--device", default=None, help="cuda / cpu；默认自动选择")
     args = parser.parse_args(argv)
 
     golden = load_golden_set(args.dataset)
@@ -309,6 +328,22 @@ def main(argv: list[str] | None = None) -> int:
         factory = LexicalVectorStore
         backend_name = LexicalVectorStore.name
 
+    reranker = None
+    if args.rerank_model:
+        from backend.adapters.qwen_reranker import QwenReranker
+        from .backends import RerankVectorStore
+
+        reranker = QwenReranker(
+            args.rerank_model,
+            device=args.device,
+            batch_size=args.rerank_batch_size,
+        )
+        base_factory = factory
+        factory = lambda: RerankVectorStore(
+            base_factory(), reranker, recall_k=args.recall_k
+        )
+        backend_name = f"{backend_name}+rerank"
+
     result = evaluate(
         golden,
         factory,
@@ -316,6 +351,11 @@ def main(argv: list[str] | None = None) -> int:
         candidate_k=args.candidate_k,
         thresholds=thresholds,
         backend_name=backend_name,
+        notes=(
+            (f"重排模型：`{args.rerank_model}`（召回候选 {args.recall_k}）",)
+            if args.rerank_model
+            else ()
+        ),
     )
     report = render_markdown(
         result, policy_threshold=args.policy_threshold, floors=floors
