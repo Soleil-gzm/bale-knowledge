@@ -30,6 +30,7 @@ def test_composition_root_shares_store_between_services(monkeypatch):
         "milvus_port": "19530",
         "embedding_model": "model",
         "dashscope_api_key": "secret",
+        "milvus_uri": None,
     }
     assert container.ingestion.processor.manager is manager
     assert container.ingestion.store is container.retrieval.store
