@@ -16,6 +16,7 @@ Milvus (向量数据库) : 在我们当前的配置中，Milvus 本身 没有 �
 import os
 import json
 import logging
+import threading
 from typing import List, Dict, Any, Optional, Tuple
 from pathlib import Path
 from dotenv import load_dotenv
@@ -95,10 +96,63 @@ class VectorDatabaseManager:
         # 连接到Milvus
         self._connect_to_milvus()
 
-        # 向量数据库实例
-        self.vectorstore = None
+        # 按集合名隔离 store 缓存，避免并发请求互相覆写"当前集合"
+        self._stores: Dict[str, Any] = {}
+        self._stores_lock = threading.Lock()
         # 延迟加载：不要在 __init__ 中调用 _load_existing_db，避免启动时连接未就绪或报错
         # self._load_existing_db()
+
+    def _ensure_state(self):
+        """惰性初始化缓存，兼容以 __new__ 构造的旧调用方。"""
+        if not hasattr(self, "_stores"):
+            self._stores = {}
+        if not hasattr(self, "_stores_lock"):
+            self._stores_lock = threading.Lock()
+        return self._stores, self._stores_lock
+
+    def _get_store(self, collection_name: str, *, create: bool = False, documents=None):
+        """读取指定集合的 store；仅在持锁时创建，避免并发覆写共享状态。"""
+        self._ensure_state()
+        with self._stores_lock:
+            store = self._stores.get(collection_name)
+            if store is not None or not create:
+                return store
+
+            if utility.has_collection(collection_name):
+                logger.info("加载现有集合: %s", collection_name)
+                store = Milvus(
+                    embedding_function=self.embeddings,
+                    collection_name=collection_name,
+                    connection_args={"host": self.milvus_host, "port": self.milvus_port},
+                )
+            else:
+                store = Milvus.from_documents(
+                    documents=documents,
+                    embedding=self.embeddings,
+                    collection_name=collection_name,
+                    connection_args={"host": self.milvus_host, "port": self.milvus_port},
+                    index_params=MILVUS_INDEX_PARAMS,
+                    drop_old=False,
+                )
+                logger.info("成功创建集合 '%s'", collection_name)
+            self._stores[collection_name] = store
+            return store
+
+    @property
+    def vectorstore(self):
+        """兼容旧调用方：暴露默认集合的 store。"""
+        stores, lock = self._ensure_state()
+        with lock:
+            return stores.get(self.collection_name)
+
+    @vectorstore.setter
+    def vectorstore(self, value):
+        stores, lock = self._ensure_state()
+        with lock:
+            if value is None:
+                stores.pop(self.collection_name, None)
+            else:
+                stores[self.collection_name] = value
 
     def _init_embeddings(self):
         """初始化嵌入模型"""
@@ -216,54 +270,25 @@ class VectorDatabaseManager:
         target_collection = collection_name or self.collection_name
 
         try:
-            # 检查集合是否存在
-            collection_exists = utility.has_collection(target_collection)
-
-            if self.vectorstore is None or self.collection_name != target_collection:
-                # 初始化 vectorstore
-                if collection_exists:
-                    logger.info(f"加载现有集合: {target_collection}")
-                else:
-                    logger.info(f"集合不存在，将创建新集合: {target_collection}")
-
-                # Milvus.from_documents 和 Milvus(...) 的区别：
-                # from_documents: 会根据文档内容创建集合（如果不存在），并插入数据。
-                # Milvus(...): 仅初始化客户端，不插入数据，通常用于检索或追加。
-
-                # 策略：始终使用 Milvus() 初始化，然后调用 add_documents。
-                # 如果是首次创建，我们需要先确保集合存在，或者让 add_documents 处理？
-                # LangChain 的 Milvus.from_documents 是最方便的初始化+插入入口。
-                # 但为了避免重复创建/Schema冲突，我们应该：
-                # 1. 如果集合存在，用 Milvus() 加载，然后 add_documents()
-                # 2. 如果集合不存在，用 Milvus.from_documents()
-
-                if collection_exists:
-                    self.vectorstore = Milvus(
-                        embedding_function=self.embeddings,
-                        collection_name=target_collection,
-                        connection_args={"host": self.milvus_host, "port": self.milvus_port},
-                        # 关键：auto_id=True 通常是默认的，但确保配置一致
-                    )
-                    self.collection_name = target_collection
-                    # 追加数据
-                    self.vectorstore.add_documents(documents)
-                    logger.info(f"成功向现有集合 '{target_collection}' 追加 {len(documents)} 条文档")
-                else:
-                    # 集合不存在，创建并插入
-                    self.vectorstore = Milvus.from_documents(
-                        documents=documents,
-                        embedding=self.embeddings,
-                        collection_name=target_collection,
-                        connection_args={"host": self.milvus_host, "port": self.milvus_port},
-                        index_params=MILVUS_INDEX_PARAMS,
-                        drop_old=False
-                    )
-                    self.collection_name = target_collection
-                    logger.info(f"成功创建集合 '{target_collection}' 并插入 {len(documents)} 条文档")
+            # 每个集合使用独立的 store：新建集合时 from_documents 已完成插入，
+            # 已缓存的 store 只做追加。不再覆写 self.collection_name 或共享字段。
+            store = self._get_store(target_collection)
+            if store is None:
+                store = self._get_store(
+                    target_collection, create=True, documents=documents
+                )
+                logger.info(
+                    "成功创建集合 '%s' 并插入 %d 条文档",
+                    target_collection,
+                    len(documents),
+                )
             else:
-                # vectorstore 已初始化且集合名称匹配，直接追加
-                self.vectorstore.add_documents(documents)
-                logger.info(f"成功向当前集合 '{target_collection}' 追加 {len(documents)} 条文档")
+                store.add_documents(documents)
+                logger.info(
+                    "成功向集合 '%s' 追加 %d 条文档",
+                    target_collection,
+                    len(documents),
+                )
 
         except Exception:
             logger.exception("向集合 '%s' 添加文档失败", target_collection)
@@ -374,25 +399,20 @@ class VectorDatabaseManager:
         """
         target_collection = collection_name or self.collection_name
 
-        if self.vectorstore is None or (target_collection and self.collection_name != target_collection):
+        store = self._get_store(target_collection)
+        if store is None and utility.has_collection(target_collection):
             try:
-                if target_collection and utility.has_collection(target_collection):
-                    self.vectorstore = Milvus(
-                        embedding_function=self.embeddings,
-                        collection_name=target_collection,
-                        connection_args={"host": self.milvus_host, "port": self.milvus_port}
-                    )
-                    self.collection_name = target_collection
-                    logger.info(f"加载集合用于搜索: {target_collection}")
-                else:
-                    logger.warning("向量数据库未初始化")
-                    return []
+                store = self._get_store(target_collection, create=True)
+                logger.info("加载集合用于搜索: %s", target_collection)
             except Exception as e:
-                logger.error(f"加载Milvus集合失败: {e}")
+                logger.error("加载Milvus集合失败: %s", e)
                 return []
+        if store is None:
+            logger.warning("向量数据库未初始化: %s", target_collection)
+            return []
 
         try:
-            results = self.vectorstore.similarity_search_with_score(
+            results = store.similarity_search_with_score(
                 query=query,
                 k=k,
                 expr=filter_expression,
@@ -410,33 +430,22 @@ class VectorDatabaseManager:
         """
         target_collection = collection_name or self.collection_name
 
+        store = self._get_store(target_collection)
         info = {
             "milvus_host": self.milvus_host,
             "milvus_port": self.milvus_port,
             "collection_name": target_collection,
-            "is_initialized": self.vectorstore is not None
+            "is_initialized": store is not None
         }
 
         try:
-            # 如果 vectorstore 未初始化，尝试临时连接检查
             if utility.has_collection(target_collection):
-                # 使用 Collection 对象获取统计信息
                 col = Collection(target_collection)
-                # 刷新以确保获取最新数据量（刚插入的数据可能还在内存中）
                 col.flush()
                 info["document_count"] = col.num_entities
-
-                # 如果 self.vectorstore 为空但集合存在，尝试初始化它（如果还没做过）
-                if self.vectorstore is None:
-                     try:
-                        self.vectorstore = Milvus(
-                            embedding_function=self.embeddings,
-                            collection_name=target_collection,
-                            connection_args={"host": self.milvus_host, "port": self.milvus_port}
-                        )
-                        info["is_initialized"] = True
-                     except:
-                        pass # 忽略加载错误，只返回统计
+                if store is None:
+                    self._get_store(target_collection, create=True)
+                    info["is_initialized"] = True
             else:
                 info["document_count"] = 0
         except Exception as e:
@@ -454,8 +463,9 @@ class VectorDatabaseManager:
                 return False
 
             utility.drop_collection(target_collection)
-            if target_collection == self.collection_name:
-                self.vectorstore = None
+            stores, lock = self._ensure_state()
+            with lock:
+                stores.pop(target_collection, None)
             logger.info(f"Milvus集合 '{target_collection}' 已被删除")
             return True
         except Exception:
