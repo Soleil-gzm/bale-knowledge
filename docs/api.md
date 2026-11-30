@@ -6,7 +6,7 @@
 
 - 基础前缀：`http://<host>:<port>/api/vector`
 - 请求与响应均为 JSON（上传接口为 `multipart/form-data`）。
-- 成功响应包含 `"success": true`；业务失败返回 `"success": false` 与 `message`。`/query` 与 `/upload_file` 的失败响应额外带 `error` 类别码，详见[上传文档](#3-上传文档)与[生成问答](#5-生成问答)。
+- 成功响应包含 `"success": true`；业务失败返回 `"success": false` 与 `message`。五个业务端点的**服务异常**（500）统一额外带 `error` 类别码与固定安全文案，不回显上游异常细节；参数校验类 400/413/404 以及「未产生文本块」的 500 不带 `error`。类别码见[生成问答](#5-生成问答)。
 - 当前**没有认证、授权、限流或集合级 ACL**，CORS 对所有来源开放，只应在本机或可信内网使用。
 - `collection_name` 对应 Milvus 集合名。集合不存在时检索返回空结果，不会自动创建。
 - 检索结果默认经过相似度阈值 `0.5` 过滤（生产侧可用 `SIMILARITY_THRESHOLD` 覆盖）；`score` 是向量相似度，不是答案置信度。
@@ -119,8 +119,8 @@ curl -X POST http://127.0.0.1:5000/api/vector/search \
 
 | 状态码 | 触发条件 |
 |---|---|
-| `400` | 服务未初始化、缺少 `query` 或 `collection_name`、`k` 非整数或超出 `1`–`20` |
-| `500` | Milvus 查询或表达式执行失败 |
+| `400` | 服务未初始化、缺少 `query` 或 `collection_name`、`k` 非整数或超出 `1`–`20`、请求体不是 JSON 对象 |
+| `500` | Milvus 查询或表达式执行失败（响应带 `error` 类别码与固定安全文案，真实原因只写服务端日志） |
 
 ## 5. 生成问答
 
@@ -183,6 +183,8 @@ curl -X POST http://127.0.0.1:5000/api/vector/query \
 }
 ```
 
+类别码定义如下，五个业务端点的服务异常 500 共用同一套与同样的安全文案（上面是 `/query` 的示例）：
+
 | `error` | 含义 |
 |---|---|
 | `retrieval_failed` | 检索阶段失败（向量库或 embedding 不可用） |
@@ -222,8 +224,8 @@ curl "http://127.0.0.1:5000/api/vector/collection_info?collection_name=agent_rag
 ```
 
 - `document_count` 来自 `Collection.num_entities`，读取前会 `flush()`。
-- 集合不存在时 `document_count` 为 `0`；获取统计失败时 `database_info` 可能包含 `error` 字段。
-- 缺少 `collection_name` 返回 400。
+- 集合不存在时 `document_count` 为 `0`；获取统计失败时 `database_info` 可能包含 `error` 字段，其值是固定文案 `集合统计暂时不可用`，不含 Milvus 地址、本地路径或堆栈。
+- 缺少 `collection_name` 返回 400；服务异常返回 500 并带 `error` 类别码。
 
 ### 6.2 清空集合
 
@@ -242,9 +244,9 @@ curl -X POST http://127.0.0.1:5000/api/vector/clear_collection \
 | 状态码 | 响应 |
 |---|---|
 | `200` | `{"success": true, "message": "集合 'agent_rag' 已清空"}` |
-| `400` | 服务未初始化或缺少 `collection_name` |
+| `400` | 服务未初始化、缺少 `collection_name`、请求体不是 JSON 对象 |
 | `404` | `{"success": false, "message": "集合 'agent_rag' 不存在"}` |
-| `500` | 删除失败 |
+| `500` | 删除失败（响应带 `error` 类别码与固定安全文案） |
 
 ## 7. 根路径
 

@@ -85,6 +85,7 @@ smoke 使用固定 16 维测试 Embedding 和随机临时集合，验证写入�
 | `tests/test_eval.py` | 评测指标、阈值过滤复用与后端确定性 |
 | `tests/test_embedding_provider.py` | Embedding provider 配置、校验与不回退 |
 | `tests/test_api_query.py` | `/query` 成功响应、三类失败、参数与非 JSON 请求 |
+| `tests/test_api_errors.py` | 五个端点失败响应归一化、领域异常类别码、非法请求体与统计文案去敏 |
 | `tests/test_generator_errors.py` | 生成失败抛领域异常且不外泄上游细节 |
 | `tests/test_p2_hardening.py` | `top_k` 校验、`max_results` 截断、入库失败显式化与阈值配置 |
 | `tests/test_hybrid.py` | RRF 融合、归一化、去重与混合存储双路行为 |

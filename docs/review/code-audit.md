@@ -11,7 +11,7 @@
 - 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
   ```
   conda run -n multi-turn-task-agent python -m pytest -q
-  # 209 passed, 1 skipped（1 条 langchain-community 停用警告）
+  # 223 passed, 1 skipped（1 条 langchain-community 停用警告）
   ```
   `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
 - 范围约定：本项目定位为功能闭环、可展示的原型；认证、多租户、ACL、异步 Worker、对象存储、容器化与 CI 等生产化能力暂缓，因此 P2-1 / P2-5 / P2-8 不做。
@@ -24,7 +24,7 @@
 | P1-1 | 已修复 | `filters` 翻译为带白名单/转义的 Milvus 表达式；共享契约测试补齐 filters 场景 |
 | P1-3 | 已修复 | 入库注入稳定 `document_id`/`chunk_id`，HTTP 响应显式暴露定位字段 |
 | P0-3 | 已消解 | 移除 HuggingFace 静默回退，`_init_embeddings` 改为失败直接抛错；默认本地 ollama（1024 维）、可选 DashScope，维度不匹配风险随回退路径删除而消解 |
-| P1-2 | 已修复 | 生成/检索失败改为领域异常显式传播；API 返回 `success: false` + 500 + `error` 码；新增失败路径契约测试 |
+| P1-2 | 已修复 | 生成/检索失败改为领域异常显式传播；五个 HTTP 端点统一返回 `success: false` + 500 + `error` 码 + 固定安全文案，未预期异常不回显 `str(exc)`；`database_info.error` 也改为固定文案；新增全端点失败契约测试 |
 | P2-2 | 已修复 | `k` 在 HTTP 与 MCP 入口统一校验为 `1`–`20` 的整数，非整数或越界返回 400 |
 | P2-3 | 已修复 | `max_results` 在 `RetrievalService.search_sync` 中真正截断，评测侧显式放开候选数 |
 | P2-4 | 已修复 | `classify_question()` 改为措辞启发式标签，只作展示，不参与检索决策 |
@@ -74,6 +74,7 @@
 - `OpenAICompatibleGenerator.generate` 又把生成异常吞成友好文案，GenerationService 看不到失败。
 - 后果：调用方只看 `success` 会把错误当答案。
 - 已修复：新增 `domain/errors.py`（`KnowledgeError` / `RetrievalError` / `GenerationError`，带 `code` 与安全 `message`，原始异常存 `cause` 只进日志）；生成器与生成服务不再吞异常，成功才返回 `Answer`；`/query` 把领域异常映射为 `success: false` + `error` 类别码 + HTTP 500，未预期异常归一化为 `internal_error` 且不回显 `str(exc)`；错误响应不含 `answer` / `sources`；前端 catch 分支展示后端 `message`。契约测试覆盖成功、三类失败、参数与非 JSON 请求。
+- 后续收敛（漂移审查后）：`/search`、`/collection_info`、`/clear_collection` 原先仍回显 `f'...失败: {str(e)}'` 且用非 silent `get_json()`；现由 `api_integration.failure_response()` 统一五个端点口径，`get_json(silent=True)` + JSON 对象校验覆盖所有 POST 端点；`get_database_info()` 统计失败时写入 200 响应的 `database_info.error = str(e)` 也改为固定文案。新增 `tests/test_api_errors.py` 覆盖全端点异常归一化、领域异常类别码、非法请求体与统计文案去敏。
 
 **P1-3 · 引用只有文件名，没有可定位坐标**
 - `SearchHit` 定义了 `chunk_id` / `document_id`，`MilvusVectorStore._to_hit` 从 metadata 读取。

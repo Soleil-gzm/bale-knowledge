@@ -8,7 +8,7 @@
 
 分层没有漂移：`backend/domain` 不 import 任何外层模块，`backend/services` 只依赖 `domain`，生产代码不 import `eval/`，`RerankVectorStore` / `HybridVectorStore` / `rrf_fuse` 只存在于评测侧。组合根 `composition.py` 是唯一的依赖装配点，没有绕过注入直接 new 适配器的情况。
 
-漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。两项高优先级漂移已于同日修复，记录见下节；其余 8 项仍待处理。
+漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。高优先级 2 项与「错误信息安全化」1 项已于同日修复，记录见下节；其余 7 项仍待处理。
 
 ## 修复记录（2026-11-30）
 
@@ -25,6 +25,13 @@
 
 - 实测两条路径：非法 `EMBEDDING_PROVIDER` → 退出码 1；`MILVUS_DB_PATH` 指向不存在的目录 → 退出码 1，stderr 给出「Open local milvus failed, dir ... not exists」。修复前这两种情况都会「启动成功、接口全部 400」。
 - 测试新增 3 项：初始化失败抛 `StartupError`、路由注册向上传播、`create_app` 拒绝启动。
+
+**③ 错误信息安全化推广到全部端点**——原先只有 `/query` 不回显 `str(exc)`：
+
+- `backend/api_integration.py` 新增 `failure_response(exc, *, context)`，五个端点（`/query`、`/upload_file`、`/search`、`/collection_info`、`/clear_collection`）的服务异常统一走它：领域异常保留 `error` 类别码与安全 `message`，其余归一化为 `internal_error` + `KnowledgeError.public_message`，真实异常只经 `logger.exception` 写服务端日志。蓝图 `errorhandler(500)` 也补上 `error` 码。
+- `/search`、`/clear_collection` 改用 `get_json(silent=True)` + `isinstance(data, dict)`，非 JSON 请求体与数组/空对象都返回 400 JSON，不再抛 Werkzeug 异常返回 HTML；参数校验移出 `try`，与 `/query` 口径一致。
+- 补上审查时漏看的旁路：`vector_db_manager.get_database_info()` 会把 `str(e)` 塞进成功响应的 `database_info.error`（200 里泄漏 Milvus 地址/本地路径）。现改为固定文案 `集合统计暂时不可用`，真实原因仍写日志。
+- 新增 `tests/test_api_errors.py` 14 项：五个端点 × 未预期异常、领域异常保留类别码、非法请求体 400 JSON、统计错误文案去敏。测试 209 → **223 passed, 1 skipped**。
 
 ## 高：Office 上传声称支持，默认安装下必定失败（已修复）
 
@@ -50,7 +57,7 @@
 
 建议：`register_vector_routes` 在初始化失败时 `raise`（或 `app.config['STARTUP_FAILED']` + 拒绝注册路由），让 `create_app()` 直接失败退出。
 
-## 中：错误信息安全化只覆盖 `/query`
+## 中：错误信息安全化只覆盖 `/query`（已修复）
 
 `P1-2` 把 `/query` 改造成不泄漏 `str(exc)`（`api_integration.py:165-178`），但同一文件另外三处仍是原样回显：
 
@@ -60,7 +67,9 @@
 
 Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些都会直接回显给前端。同时 `/search`、`/clear_collection` 用 `request.get_json()`（非 silent），非 JSON 请求会抛 Werkzeug 异常返回 HTML，而 `/query` 已改为 `get_json(silent=True)` + 400 JSON。
 
-`docs/review/code-audit.md:74` 只声称 `/query` 已修复，表述本身没错，但同文件没有记录"其余三处待办"，容易被读成整条链路已安全化。
+`docs/review/code-audit.md:74` 只声称 `/query` 已修复，表述本身没错，但同文件没有记录"其余三处待办"，容易被读成整条链路已安全化 → 本次已在 code-audit 的 P1-2 条目补全「全端点统一」的说明。
+
+审查时另有一条旁路未被记录：`get_database_info()` 统计失败时把 `str(e)` 写入成功响应的 `database_info.error`，属于 200 响应里的泄漏，一并改为固定文案。
 
 ## 中：Embedding / 写入失败的 `error` 码与文档不符
 
@@ -125,8 +134,8 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 - 分层依赖方向：`domain` → 无外层依赖；`services` → 仅 `domain`；`adapters` 可反向依赖 `vectordb_manager`（这是遗留地基，已在架构文档标注）。
 - 评测生产边界：`backend/` 无任何 `import eval`，`HybridVectorStore`/`RerankVectorStore`/`rrf_fuse` 未进组合根。
 - 环境变量：代码读取的 21 个变量与 `.env.example` 一致（`RERANK_MODEL_PATH` 仅评测 CLI 使用，已在 `eval/README.md` 单独说明）。
-- 上传白名单与文档声称的格式集合一致（问题只在依赖与 `.doc` 解析，见高优先级第一条）。
-- `/query` 的错误契约（`success:false` + `error` + 500 + 前端展示 `message`）与 `docs/api.md` 一致；`/upload_file` 的 400/413 不带 `error` 字段也符合 `api.md:9` 的限定（只有 `/query` 与 `/upload_file` 的**处理失败**才带类别码）。
+- 上传白名单与文档声称的格式集合一致（Office 依赖与 `.doc` 解析问题已修复，见修复记录 ①）。
+- 五个端点的服务异常统一为 `success:false` + `error` 类别码 + 500 + 固定安全 `message`，与 `docs/api.md:9` 一致；参数校验类 400/413/404 与「未产生文本块」的 500 不带 `error`（已在文档中明确）。
 - `docs/mcp.md:34` 的"参数错误 / 后端故障归一化为 `isError=true`"与 `run_search` + FastMCP 的实际行为一致。
 - `k` 的 1..20 校验在 HTTP 与 MCP 复用同一组常量。
 
@@ -145,7 +154,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 | HTTP API 6 个端点 + Vue 单页对话界面 | 通，浏览器实测过 |
 | 只读 MCP server（1 个工具）+ harness 内置工具 | 双路径均实测 |
 | 评测框架：4 后端（词法 / 向量 / hybrid / +rerank）、拒答策略对比、阈值扫描 | 通，报告齐全 |
-| 测试 209 passed / 1 skipped | 通 |
+| 测试 223 passed / 1 skipped | 通 |
 
 半成品：
 
@@ -157,7 +166,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 建议的下一步顺序（按性价比，与"不过度设计"的约定一致）：
 
 1. ~~修两个高优先级漂移：Office 依赖与 `.doc` 白名单、启动 fail-fast~~ —— 已完成。
-2. 修中优先级：把 `/query` 的错误安全化推广到另外三个端点；删除 `document_loader.py`；`DEFAULT_TOP_K` 去重；确定 embedding 失败的 `error` 码归属（改代码或改文档，二者择一）。
+2. ~~把 `/query` 的错误安全化推广到另外三个端点~~ —— 已完成（并补齐 `get_database_info` 成功响应里的旁路泄漏）。剩余：删除 `document_loader.py`；`DEFAULT_TOP_K` 去重；确定 embedding 失败的 `error` 码归属（改代码或改文档，二者择一）。
 3. 查询改写实验（评测驱动）：剩余 2 条漏召都是口语化问法，改写比继续堆精排更对症。
 4. 生产化（认证、异步、多租户）继续后置，除非要在面试里展示"能上线"的部分。
 
