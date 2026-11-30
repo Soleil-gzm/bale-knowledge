@@ -28,9 +28,9 @@
 
 | 维度 | 完成度 | 依据 |
 |---|---|---|
-| 工程结构 | 约 70% | 领域/服务/适配器/存储分层、`Protocol` 端口、组合根注入、契约测试、Fake、兼容门面、6 篇技术文档 |
-| RAG 能力 | 约 35% | 单路向量检索 + 固定阈值 0.5；无混合检索 / rerank / 查询改写 / 严格拒答 / 评测集 |
-| 集成能力 | 内置工具已打通 | `Retriever` 契约已被上游 harness 的 `search_knowledge` 工具通过只读 HTTP 消费；MCP 路径尚未实现 |
+| 工程结构 | 约 70% | 领域/服务/适配器/存储分层、`Protocol` 端口、组合根注入、契约测试、Fake、兼容门面、技术文档 |
+| RAG 能力 | 约 35% | 单路向量检索 + 固定阈值 0.5；无混合检索 / rerank / 查询改写 / 严格拒答 |
+| 集成能力 | 内置工具 + MCP 双路径已打通 | `Retriever` 契约同时被 harness 内置只读 HTTP 工具与只读 MCP server 消费；两者端到端验证通过 |
 
 **定性**：架构完善的朴素 RAG 原型。功能闭环（上传→切分→Embedding→Milvus→检索→带来源回答）可用，算法仍处于入门阶段，生产化能力（认证、幂等、版本、异步 worker）基本空白。
 
@@ -85,7 +85,7 @@
 
 ## 4. 技术栈盘点
 
-**已实现**：Flask Blueprint + Vue 3/Vite；Milvus + pymilvus 向量检索与多集合管理；DashScope / OpenAI 兼容客户端 + Embedding；PDF/DOCX/XLSX 解析 + LangChain 切分；等值 metadata 过滤；块/文档级引用定位；DDD 分层 + Protocol 端口 + 组合根依赖注入；pytest 契约测试 + Fake 适配器 + 兼容门面。
+**已实现**：Flask Blueprint + Vue 3/Vite；Milvus + pymilvus 向量检索与多集合管理；DashScope / OpenAI 兼容客户端 + Embedding；PDF/DOCX/XLSX 解析 + LangChain 切分；等值 metadata 过滤；块/文档级引用定位；DDD 分层 + Protocol 端口 + 组合根依赖注入；只读 MCP server（`FastMCP`，单一 `search_knowledge` 工具）；pytest 契约测试 + Fake 适配器 + 兼容门面。
 
 **评测基础设施**：已有 golden set 评测框架（`eval/`），含 14 块合成语料、20 条五类标注问题、Recall@k/MRR/nDCG/拒答准确率与阈值扫描。两个后端已产出基线：离线词法 baseline，以及 milvus-lite + 本地 ollama embedding 的真实向量基线。真实基线显示默认阈值 0.5 在向量检索下合理（Recall@5=0.938，拒答准确率=0.95），与词法 baseline 结论相反，印证阈值需绑定后端分数分布。
 
@@ -99,7 +99,9 @@
 
 **已实现：内置 Tool**。harness 侧 `SearchKnowledgeTool`（`agent/tools/knowledge_search.py`）以只读 HTTP 调本项目的 `/api/vector/search`，把 `SearchHit` 的 `source#chunk_id`、`score` 和文本格式化为带坐标的上下文，注册进 ToolRegistry。工具为 `side_effect="read"`、`concurrency_safe=True`。通过 `BALE_KNOWLEDGE_URL` 配置服务地址，`BALE_KNOWLEDGE_COLLECTION` 配置默认集合；CLI 的 `run`/`chat` 与 HTTP 入口均已接线。端到端链路已用真实 ollama embedding + milvus-lite 验证：工具发出检索请求并返回带定位坐标的证据。
 
-**未实现：MCP server**。若需要，可把检索能力包成只暴露 `search` 的 MCP server；上游用现成 MCP 客户端零改动接入。需配置 `read_only: true`，且**不要**暴露 `query` / `upload` / `clear_collection`（避免双重生成与不可逆删库）。
+**已实现：只读 MCP server**。`backend/mcp_server.py` 用 `FastMCP` 只注册 `search_knowledge` 一个工具，注入同一份 `ServiceContainer.retrieval`，输出带 `source#chunk_id` / `score` 的证据文本。工具标注 `readOnlyHint=True`、`destructiveHint=False`、`idempotentHint=True`；参数校验与后端错误归一化为 MCP `isError`。支持 stdio（默认）/ streamable-http / sse，stdio 下所有日志写 stderr 并在初始化阶段重定向第三方 `print`，避免污染 JSON-RPC 通道。上游 harness 用现成 MCP 客户端零改动接入，配置 `read_only: true` 即获得 `side_effect="read"` 与免审批；**不**暴露 `query` / `upload` / `clear_collection`（避免双重生成与不可逆删库）。契约、启动与接线见 [`docs/mcp.md`](../mcp.md)。
+
+端到端验证覆盖两条路径：harness MCP 客户端经 stdio 注册 `mcp_knowledge_search_knowledge` 并返回带坐标证据；ollama embedding + milvus-lite 的真实向量链路经 MCP 会话返回 `score=0.822` 的正确命中。MCP SDK 为可选依赖（`requirements-mcp.txt`），Flask 主应用不依赖它。
 
 **集成红线**：生成交回 Agent Loop，知识库只做检索；检索结果按不可信输入的信任门禁处理；多集合状态必须先无状态化（P0-2）。
 

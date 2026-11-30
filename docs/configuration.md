@@ -6,7 +6,7 @@
 
 应用通过 `python-dotenv` 读取 **`backend/.env`**，不是项目根目录的 `.env`：
 
-- [`backend/server.py`](../backend/server.py)、[`backend/api_integration.py`](../backend/api_integration.py) 和 [`backend/vector_db_manager.py`](../backend/vector_db_manager.py) 都按包内路径加载该文件。
+- [`backend/server.py`](../backend/server.py)、[`backend/api_integration.py`](../backend/api_integration.py)、[`backend/vector_db_manager.py`](../backend/vector_db_manager.py) 和 [`backend/mcp_server.py`](../backend/mcp_server.py) 都按包内路径加载该文件。
 - `load_dotenv()` 默认不覆盖已存在的进程环境变量，因此优先级为：
 
 ```text
@@ -40,6 +40,12 @@ cp .env.example backend/.env
 | `FLASK_HOST` | 代码默认 `0.0.0.0`；`.env.example` 为 `127.0.0.1` | Flask 监听地址 |
 | `FLASK_PORT` | `5000` | Flask 端口 |
 | `FLASK_DEBUG` | `False` | 是否启用 Flask Debug |
+| `MCP_TRANSPORT` | `stdio` | MCP server 传输：`stdio` / `streamable-http` / `sse` |
+| `MCP_HOST` | `127.0.0.1` | MCP http/sse 监听地址 |
+| `MCP_PORT` | `8000` | MCP http/sse 监听端口 |
+| `LOG_LEVEL` | `INFO` | MCP server 日志级别（全部写 stderr） |
+
+MCP 相关变量只影响 `python -m backend.mcp_server`，不影响 Flask 应用；完整用法见[只读 MCP server](mcp.md)。`MCP_*` 依赖是可选的，安装方式见 [requirements-mcp.txt](../requirements-mcp.txt)。
 
 注意两处容易误判的行为：
 

@@ -10,6 +10,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检�
 - [快速启动](docs/quickstart.md)：安装、环境变量、Milvus 检查与上传/检索/问答示例。
 - [配置参考](docs/configuration.md)：配置优先级、环境变量、模型与集合约束。
 - [API 参考](docs/api.md)：HTTP 路由、请求/响应字段、错误语义与 Python 接口。
+- [只读 MCP server](docs/mcp.md)：工具契约、启动、harness 接线与信任边界。
 - [架构设计](docs/architecture.md)：分层、领域契约、数据流与扩展点。
 - [开发与测试](docs/development.md)：分层规则、测试矩阵与扩展方式。
 
@@ -20,6 +21,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检�
 - **向量检索**：Milvus 使用 COSINE 度量和 HNSW 索引，返回真实相似度分数，并按阈值过滤。
 - **生成问答**：通过 OpenAI-compatible API 生成回答，同时返回检索内容、元数据和分数。
 - **独立检索契约**：`Retriever.search()` 和 `SearchHit` 不依赖 Flask、Milvus 或 LangChain，可供其他 Python 调用方使用。
+- **只读 MCP server**：`python -m backend.mcp_server` 暴露单一 `search_knowledge` 工具，同一份检索服务可被任意 MCP 客户端复用；不暴露生成、上传与清空集合。
 - **服务化分层**：Ingestion、Retrieval、Generation 和 Collection Service 与外部 SDK 适配器分离。
 - **可测试性**：提供 `FakeRetriever`、共享异步契约测试、Service 测试和 Flask API 回归测试。
 - **Vue 界面**：提供文档上传、集合选择、问答和参考来源展示。
@@ -49,11 +51,12 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检�
 | 向量数据库 | Milvus，通过 `pymilvus==3.0.3` 和 `langchain-milvus==0.4.0` 访问 |
 | Embedding | 默认本地 ollama（qwen3-embedding:0.6b，1024 维）；可选 DashScope |
 | 生成模型 | OpenAI SDK 3.58.0，兼容 OpenAI-style Base URL |
+| 协议集成 | MCP SDK 1.30.0（可选，`FastMCP`，stdio / streamable-http / sse） |
 | 前端 | Vue 3、Vite 7、Element Plus、Axios、Markdown-it |
 | Node | `^20.19.0 || >=22.12.0` |
 | 测试 | pytest、pytest 集成 smoke、ReportLab PDF 测试工具 |
 
-具体版本以 `requirements.txt`、`requirements-dev.txt` 和 `frontend/package.json` 为准。
+具体版本以 `requirements.txt`、`requirements-dev.txt`、`requirements-mcp.txt` 和 `frontend/package.json` 为准。MCP SDK 为可选依赖，Flask 主应用不依赖它。
 
 ## 项目结构
 
@@ -76,6 +79,7 @@ bale-knowledge/
 │   ├── stores/
 │   │   └── vector.py             # Milvus VectorStore 适配器
 │   ├── api_integration.py        # Flask HTTP Adapter
+│   ├── mcp_server.py             # 只读 MCP server（单一 search_knowledge 工具）
 │   ├── composition.py            # 具体依赖组合根
 │   ├── vector_db_manager.py      # 现有 LangChain/Milvus 底层实现
 │   ├── vector_retriever.py       # 旧 Python API 兼容门面
@@ -90,11 +94,15 @@ bale-knowledge/
 │   ├── quickstart.md             # 安装、运行与示例
 │   ├── configuration.md          # 配置、模型与集合约束
 │   ├── api.md                    # HTTP 与 Python 接口参考
+│   ├── mcp.md                    # 只读 MCP server 与客户端接线
 │   ├── architecture.md           # 分层、契约与数据流
-│   └── development.md            # 开发、测试与扩展
+│   ├── development.md            # 开发、测试与扩展
+│   └── review/                   # 技术审查文档
+├── eval/                         # Golden set 评测框架与基线
 ├── .env.example
 ├── requirements.txt
 ├── requirements-dev.txt
+├── requirements-mcp.txt          # MCP server 可选依赖
 └── README.md
 ```
 
@@ -131,6 +139,15 @@ python -m backend.server
 | GET | `/` | Flask 根路径状态文本 |
 
 上传限制为 20 MiB；允许的扩展名为 `.txt`、`.pdf`、`.csv`、`.docx`、`.doc`、`.xlsx`、`.xls`。集合清空接口没有认证保护，不应直接暴露在不受信网络中。
+
+## MCP 接入（只读）
+
+```bash
+python -m pip install -r requirements-mcp.txt
+python -m backend.mcp_server
+```
+
+默认以 stdio 启动，暴露单一 `search_knowledge(query, collection?, top_k?)` 工具。MCP 客户端（含上游 harness）配置 `read_only: true` 即可零改动接入，工具名会带客户端前缀。完整契约与配置示例见[只读 MCP server](docs/mcp.md)。
 
 ## Python 检索接口
 

@@ -12,6 +12,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 与 Milvus 的文档检�
 | 配置 Milvus、Embedding 与生成模型 | [配置参考](configuration.md) | [快速启动 §3–4](quickstart.md#3-配置环境变量) |
 | 调用 HTTP 接口 | [API 参考](api.md) | [快速启动 §6–8](quickstart.md#6-上传并检索示例文档) |
 | 在其他 Python 项目中使用检索 | [API 参考 §8](api.md#8-python-服务接口) | [架构设计 §4](architecture.md#4-模块划分与核心组件) |
+| 接入 MCP 客户端 / harness | [只读 MCP server](mcp.md) | [配置参考 §2](configuration.md#2-环境变量总表) |
 | 理解分层与扩展点 | [架构设计](architecture.md) | [开发与测试](development.md) |
 | 修改代码或提交 PR | [开发与测试](development.md) | [架构设计 §9–10](architecture.md#9-安全与可靠性设计) |
 | 前端联调 | [快速启动 §10](quickstart.md#10-启动-vue-前端可选) | [配置参考 §5](configuration.md#5-http-与前端配置) |
@@ -24,6 +25,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 与 Milvus 的文档检�
 | [quickstart.md](quickstart.md) | 安装、环境变量、Milvus 检查、上传/检索/问答示例、前端与排错 | 首次使用者 |
 | [configuration.md](configuration.md) | 配置读取与优先级、环境变量总表、模型与集合约束、前端与测试配置 | 部署者、接入方 |
 | [api.md](api.md) | HTTP 路由、请求/响应字段、错误语义、Python 服务与异步 Retriever | 接入方、调用方 |
+| [mcp.md](mcp.md) | 只读 MCP server：工具契约、启动、harness 接线、与内置工具的取舍、信任边界 | 接入方、维护者 |
 | [architecture.md](architecture.md) | 分层架构、领域契约、数据流、存储与索引、扩展点、安全与测试架构 | 贡献者、评审者 |
 | [development.md](development.md) | 本地开发、分层规则、测试矩阵、扩展方式与提交前检查 | 贡献者 |
 | [review/code-audit.md](review/code-audit.md) | 技术审查：实现阶段评估、缺陷清单、技术栈盘点、集成契约与设计参考 | 评审者、维护者 |
@@ -40,7 +42,8 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 与 Milvus 的文档检�
 ## 相关入口
 
 - 配置样例：[.env.example](../.env.example)
-- 依赖版本：[requirements.txt](../requirements.txt)、[requirements-dev.txt](../requirements-dev.txt)、[frontend/package.json](../frontend/package.json)
+- 依赖版本：[requirements.txt](../requirements.txt)、[requirements-dev.txt](../requirements-dev.txt)、[requirements-mcp.txt](../requirements-mcp.txt)、[frontend/package.json](../frontend/package.json)
 - Flask 路由实现：[backend/api_integration.py](../backend/api_integration.py)
+- MCP server：[backend/mcp_server.py](../backend/mcp_server.py)
 - 组合根：[backend/composition.py](../backend/composition.py)
 - 领域模型与端口：[backend/domain/models.py](../backend/domain/models.py)、[backend/domain/ports.py](../backend/domain/ports.py)
