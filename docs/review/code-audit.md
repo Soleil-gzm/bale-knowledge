@@ -9,7 +9,7 @@
 - 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
   ```
   conda run -n multi-turn-task-agent python -m pytest -q
-  # 42 passed, 1 skipped（1 条 langchain-community 停用警告）
+  # 99 passed, 1 skipped（1 条 langchain-community 停用警告）
   ```
   `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
 
@@ -20,7 +20,7 @@
 | P0-2 | 已修复 | `VectorDatabaseManager` 改为按集合名隔离 store 缓存 + 锁；新增 2 项并发回归测试 |
 | P1-1 | 已修复 | `filters` 翻译为带白名单/转义的 Milvus 表达式；共享契约测试补齐 filters 场景 |
 | P1-3 | 已修复 | 入库注入稳定 `document_id`/`chunk_id`，HTTP 响应显式暴露定位字段 |
-| P0-3 | 待修复 | Embedding 回退维度校验 |
+| P0-3 | 已消解 | 移除 HuggingFace 静默回退，`_init_embeddings` 改为失败直接抛错；默认本地 ollama（1024 维）、可选 DashScope，维度不匹配风险随回退路径删除而消解 |
 | P1-2 | 已修复 | 生成/检索失败改为领域异常显式传播；API 返回 `success: false` + 500 + `error` 码；新增失败路径契约测试 |
 | P2-x | 待评估 | 见第 3 节表格 |
 
@@ -46,10 +46,11 @@
 - Flask 默认多线程，两个并发请求操作不同 `collection_name` 会互相踩踏，可能把数据写入错误集合或从错误集合返回结果，且无日志。
 - 已修复：按集合名缓存 store（`_stores` + 锁），默认集合名不再被写入操作改写，`vectorstore` 保留为兼容属性。
 
-**P0-3 · Embedding 回退维度灾难（运行时崩溃风险）**
+**P0-3 · Embedding 回退维度灾难（运行时崩溃风险）· 已消解**
 - `_init_embeddings` 在 DashScope 失败时静默切到 `all-MiniLM-L6-v2`（384 维），默认 `text-embedding-v1` 为 1024 维。
 - 集合已按 1024 维建立时，回退后写入/检索会因维度不匹配失败；启动阶段"回退成功"掩盖故障，延迟到首次读写才暴露。
 - 修复方向：回退时拒绝启动，或写入/检索前校验维度并快速失败。
+- **实际状态**：已移除 HuggingFace 静默回退；`_init_embeddings` 改为按 `EMBEDDING_PROVIDER` 初始化（默认本地 ollama `qwen3-embedding:0.6b`，1024 维；可选 dashscope），任一失败直接抛错而非降级到外网模型，维度不匹配风险随回退路径删除而消解。
 
 ### P1 — 契约与测试一致性
 
@@ -92,7 +93,7 @@
 
 **Embedding 依赖**：原教程默认 DashScope（需 API Key），失败回退 HuggingFace（需访问 huggingface.co），国内网络下均不可靠。评测与本地开发已提供 ollama 本地模型路径（`qwen3-embedding:0.6b`，1024 维），无外部网络与 torch 依赖。
 
-**未实现**：BM25 + 向量 + RRF 多路召回；Cross-Encoder 级联重排；基于真实向量召回的评测结论。
+**未实现**：BM25 + 向量 + RRF 多路召回；Cross-Encoder 级联重排；严格证据拒答与忠实度评测。
 
 ## 5. 与上游 Agent 的集成契约
 
