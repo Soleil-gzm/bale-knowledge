@@ -33,13 +33,9 @@ from langchain_milvus import Milvus
 from backend.adapters.ollama_embeddings import OllamaEmbeddings
 from backend.domain.errors import IngestionError
 from langchain_core.documents import Document
-from langchain_community.document_loaders import (
-    TextLoader,
-    CSVLoader,
-    PyPDFLoader,
-    Docx2txtLoader,
-    UnstructuredExcelLoader
-)
+from langchain_community.document_loaders import TextLoader, CSVLoader, PyPDFLoader
+
+from backend.adapters.office_documents import load_docx, load_xlsx
 from pymilvus import utility, connections, Collection
 
 # 配置日志
@@ -262,35 +258,41 @@ class VectorDatabaseManager:
             logger.error(f"加载Milvus集合失败: {e}")
 
     def load_document(self, file_path: str) -> List[Document]:
-        """根据文件类型加载文档"""
-        # ... (代码与之前版本相同)
+        """按扩展名选择加载器；Office 走轻量适配器，旧版二进制格式直接拒绝。"""
         if not os.path.exists(file_path):
             raise FileNotFoundError(f"文件不存在: {file_path}")
 
         file_extension = Path(file_path).suffix.lower()
 
         try:
-            if file_extension == '.txt':
-                loader = TextLoader(file_path, encoding='utf-8')
-            elif file_extension == '.csv':
-                loader = CSVLoader(file_path, encoding='utf-8')
-            elif file_extension == '.pdf':
-                loader = PyPDFLoader(file_path)
-            elif file_extension in ['.docx', '.doc']:
-                loader = Docx2txtLoader(file_path)
-            elif file_extension in ['.xlsx', '.xls']:
-                loader = UnstructuredExcelLoader(file_path)
+            if file_extension == '.docx':
+                documents = load_docx(file_path)
+            elif file_extension == '.xlsx':
+                documents = load_xlsx(file_path)
+            elif file_extension in {'.doc', '.xls'}:
+                raise ValueError(
+                    f"不支持旧版二进制格式 {file_extension}，请另存为 {file_extension}x 后上传"
+                )
             else:
-                loader = TextLoader(file_path, encoding='utf-8')
-                logger.warning(f"未识别的文件类型 {file_extension}, 使用文本加载器")
+                documents = self._text_loader(file_path, file_extension).load()
 
-            documents = loader.load()
             logger.info(f"成功加载文档: {file_path}, 共 {len(documents)} 个文档块")
             return documents
 
         except Exception as e:
             logger.error(f"加载文档失败 {file_path}: {e}")
             raise IngestionError(cause=e) from e
+
+    @staticmethod
+    def _text_loader(file_path: str, file_extension: str):
+        """纯文本类格式的 LangChain Loader；未知扩展名回退为文本。"""
+        if file_extension == '.csv':
+            return CSVLoader(file_path, encoding='utf-8')
+        if file_extension == '.pdf':
+            return PyPDFLoader(file_path)
+        if file_extension not in {'.txt', '.md'}:
+            logger.warning(f"未识别的文件类型 {file_extension}, 使用文本加载器")
+        return TextLoader(file_path, encoding='utf-8')
 
     def split_documents(self, documents: List[Document]) -> List[Document]:
         """切分文档"""

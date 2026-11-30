@@ -23,7 +23,9 @@ load_dotenv(dotenv_path=env_path)
 vector_bp = Blueprint('vector', __name__, url_prefix='/api/vector')
 services: ServiceContainer | None = None
 
-ALLOWED_UPLOAD_EXTENSIONS = {'.txt', '.pdf', '.csv', '.docx', '.doc', '.xlsx', '.xls'}
+ALLOWED_UPLOAD_EXTENSIONS = {'.txt', '.md', '.pdf', '.csv', '.docx', '.xlsx'}
+# 旧版二进制 Office 格式：纯 Python 无法可靠解析，上传层直接拒绝并提示另存。
+LEGACY_OFFICE_EXTENSIONS = {'.doc', '.xls'}
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
 logging.basicConfig(level=logging.INFO)
@@ -44,15 +46,28 @@ def serialize_hit(hit) -> dict:
     }
 
 
+class StartupError(RuntimeError):
+    """启动自检失败：依赖不可用时拒绝启动。
+
+    不属于请求链路的错误类型，不参与 HTTP 状态码映射；由进程入口捕获后
+    以非零码退出，避免「服务起来了但所有接口 400」的假成功。
+    """
+
+
 def init_vector_system(
     milvus_host: str = None,
     milvus_port: str = None,
     embedding_model: str = None,
     dashscope_api_key: str = None
 ):
-    """保留旧初始化入口，具体依赖仅在 composition 中组装。"""
+    """保留旧初始化入口，具体依赖仅在 composition 中组装。
+
+    失败时抛 :class:`StartupError`，不再返回 ``False``：调用方（``create_app``）
+    没有能力在缺依赖时提供降级服务，静默继续只会把故障推迟到第一次请求。
+    """
     global services
 
+    services = None
     try:
         from .composition import create_services
 
@@ -62,11 +77,18 @@ def init_vector_system(
             embedding_model=embedding_model,
             dashscope_api_key=dashscope_api_key,
         )
-        logger.info("知识库应用服务初始化成功")
-        return True
-    except Exception as e:
-        logger.error(f"知识库应用服务初始化失败: {str(e)}")
-        return False
+    except Exception as exc:
+        logger.error("知识库应用服务初始化失败: %s", exc)
+        raise StartupError(
+            "知识库应用服务初始化失败，服务终止启动。\n"
+            f"原因: {exc}\n"
+            "排查: 1) ollama 是否已启动且 embedding 模型已拉取（OLLAMA_BASE_URL / "
+            "OLLAMA_EMBEDDING_MODEL）；2) Milvus 是否可达（MILVUS_DB_PATH 或 "
+            "MILVUS_HOST/MILVUS_PORT）；3) EMBEDDING_PROVIDER 与 DASHSCOPE_API_KEY 是否匹配。"
+        ) from exc
+
+    logger.info("知识库应用服务初始化成功")
+    return services
 
 
 @vector_bp.route('/upload_file', methods=['POST'])
@@ -89,6 +111,11 @@ def upload_file():
         return jsonify({'success': False, 'message': '未选择文件'}), 400
 
     suffix = Path(file.filename).suffix.lower()
+    if suffix in LEGACY_OFFICE_EXTENSIONS:
+        return jsonify({
+            'success': False,
+            'message': f'不支持旧版 {suffix} 格式，请另存为 {suffix}x 后上传'
+        }), 400
     if suffix not in ALLOWED_UPLOAD_EXTENSIONS:
         return jsonify({'success': False, 'message': '不支持的文件类型'}), 400
 
@@ -324,7 +351,11 @@ def internal_error(error):
 
 
 def register_vector_routes(app, service_container: ServiceContainer | None = None):
-    """注册 Flask 路由，并支持从组合根注入应用服务。"""
+    """注册 Flask 路由，并支持从组合根注入应用服务。
+
+    未注入容器时在此初始化；初始化失败会抛 :class:`StartupError`，
+    由 ``create_app`` 的调用方终止进程。
+    """
     global services
 
     if service_container is not None:

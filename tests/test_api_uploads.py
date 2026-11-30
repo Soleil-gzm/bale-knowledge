@@ -41,7 +41,9 @@ def client_and_services(monkeypatch):
     return app.test_client(), container
 
 
-@pytest.mark.parametrize("filename", ["notes.txt", "report.pdf"])
+@pytest.mark.parametrize(
+    "filename", ["notes.txt", "readme.md", "report.pdf", "spec.docx", "matrix.xlsx"]
+)
 def test_multipart_upload_uses_temporary_file(client_and_services, filename):
     client, container = client_and_services
 
@@ -91,6 +93,21 @@ def test_upload_rejects_unsupported_extension(client_and_services):
     )
 
     assert response.status_code == 400
+    assert container.ingestion.file_path is None
+
+
+@pytest.mark.parametrize("filename", ["legacy.doc", "legacy.xls"])
+def test_upload_rejects_legacy_binary_office_formats(client_and_services, filename):
+    client, container = client_and_services
+
+    response = client.post(
+        "/api/vector/upload_file",
+        data={"file": (BytesIO(b"\xd0\xcf\x11\xe0"), filename)},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 400
+    assert filename[-3:] + "x" in response.get_json()["message"]
     assert container.ingestion.file_path is None
 
 

@@ -1,10 +1,11 @@
 import os
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 from flask import Flask
 from flask_cors import CORS
 
-from .api_integration import register_vector_routes
+from .api_integration import StartupError, register_vector_routes
 
 # Load environment variables
 env_path = Path(__file__).parent / '.env'
@@ -14,7 +15,7 @@ def create_app():
     app = Flask(__name__)
     CORS(app)  # 启用跨域支持，允许前端访问
 
-    # 注册向量数据库路由
+    # 注册向量数据库路由；依赖不可用时抛 StartupError，不启动半可用服务
     register_vector_routes(app)
 
     @app.route('/')
@@ -24,7 +25,12 @@ def create_app():
     return app
 
 if __name__ == '__main__':
-    app = create_app()
+    try:
+        app = create_app()
+    except StartupError as exc:
+        print(f"启动失败:\n{exc}", file=sys.stderr)
+        raise SystemExit(1)
+
     host = os.getenv('FLASK_HOST', '0.0.0.0')
     port = int(os.getenv('FLASK_PORT', 5000))
     debug = os.getenv('FLASK_DEBUG', 'False').lower() == 'true'
