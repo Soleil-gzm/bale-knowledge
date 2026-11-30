@@ -1,0 +1,241 @@
+"""评测执行器：对同一份 golden set 扫描阈值，输出可回归的指标报告。
+
+关键设计：阈值过滤直接复用生产 RetrievalService.search_sync，
+因此评测的是真实过滤逻辑，而不是另写一份。
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Protocol
+
+from backend.domain.models import SearchHit
+from backend.services.retrieval import RetrievalService
+from .backends import LexicalVectorStore
+from .dataset import GoldenCase, GoldenSet, load_golden_set
+from .metrics import mean, ndcg_at_k, precision_at_k, recall_at_k, reciprocal_rank
+
+DEFAULT_THRESHOLDS = (0.0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
+
+
+class StoreFactory(Protocol):
+    def __call__(self) -> object: ...
+
+
+@dataclass(frozen=True, slots=True)
+class CaseResult:
+    case: GoldenCase
+    retrieved_chunk_ids: tuple[str, ...]
+    scores: tuple[float, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ThresholdReport:
+    threshold: float
+    recall: float
+    mrr: float
+    precision: float
+    ndcg: float
+    answerable_hit_rate: float
+    unanswerable_reject_rate: float
+    refusal_accuracy: float
+
+    @property
+    def f1(self) -> float:
+        if self.precision + self.recall == 0:
+            return 0.0
+        return 2 * self.precision * self.recall / (self.precision + self.recall)
+
+
+@dataclass(frozen=True, slots=True)
+class EvaluationResult:
+    golden: GoldenSet
+    backend_name: str
+    k: int
+    reports: tuple[ThresholdReport, ...]
+    case_results: dict[float, tuple[CaseResult, ...]]
+
+
+def evaluate(
+    golden: GoldenSet,
+    store_factory: StoreFactory,
+    *,
+    k: int = 5,
+    candidate_k: int = 20,
+    thresholds: tuple[float, ...] = DEFAULT_THRESHOLDS,
+    backend_name: str = "unknown",
+) -> EvaluationResult:
+    """对每个阈值重建 RetrievalService，跑全量用例并聚合指标。"""
+    store = store_factory()
+    store.clear(golden.namespace)
+    store.add(list(golden.chunks), namespace=golden.namespace)
+
+    reports: list[ThresholdReport] = []
+    case_results: dict[float, tuple[CaseResult, ...]] = {}
+
+    for threshold in thresholds:
+        service = RetrievalService(store, similarity_threshold=threshold, max_results=k)
+        results = []
+        for case in golden.cases:
+            hits: list[SearchHit] = service.search_sync(
+                case.query,
+                namespace=golden.namespace,
+                top_k=candidate_k,
+            )
+            results.append(
+                CaseResult(
+                    case=case,
+                    retrieved_chunk_ids=tuple(
+                        hit.chunk_id for hit in hits[:k] if hit.chunk_id is not None
+                    ),
+                    scores=tuple(hit.score for hit in hits),
+                )
+            )
+        case_results[threshold] = tuple(results)
+        reports.append(_aggregate(results, threshold, k))
+
+    return EvaluationResult(
+        golden=golden,
+        backend_name=backend_name,
+        k=k,
+        reports=tuple(reports),
+        case_results=case_results,
+    )
+
+
+def _aggregate(results: list[CaseResult], threshold: float, k: int) -> ThresholdReport:
+    answerable = [r for r in results if not r.case.is_unanswerable]
+    unanswerable = [r for r in results if r.case.is_unanswerable]
+
+    def score(fn: Callable[[CaseResult], float], group: list[CaseResult]) -> float:
+        return mean([fn(r) for r in group])
+
+    answerable_hits = sum(bool(r.retrieved_chunk_ids) for r in answerable)
+    unanswerable_rejects = sum(not r.retrieved_chunk_ids for r in unanswerable)
+    total = len(results)
+
+    return ThresholdReport(
+        threshold=threshold,
+        recall=score(lambda r: recall_at_k(r.retrieved_chunk_ids, r.case.relevant_chunk_ids, k), answerable),
+        mrr=score(lambda r: reciprocal_rank(r.retrieved_chunk_ids, r.case.relevant_chunk_ids), answerable),
+        precision=score(lambda r: precision_at_k(r.retrieved_chunk_ids, r.case.relevant_chunk_ids, k), answerable),
+        ndcg=score(lambda r: ndcg_at_k(r.retrieved_chunk_ids, r.case.relevant_chunk_ids, k), answerable),
+        answerable_hit_rate=answerable_hits / len(answerable) if answerable else 0.0,
+        unanswerable_reject_rate=unanswerable_rejects / len(unanswerable) if unanswerable else 0.0,
+        refusal_accuracy=(answerable_hits + unanswerable_rejects) / total if total else 0.0,
+    )
+
+
+def render_markdown(result: EvaluationResult) -> str:
+    """渲染为 Markdown 报告，含阈值扫描表与失败明细。"""
+    golden = result.golden
+    answerable = sum(not case.is_unanswerable for case in golden.cases)
+    best = max(result.reports, key=lambda report: (report.f1, report.refusal_accuracy))
+
+    lines = [
+        "# Golden Set 检索评测报告",
+        "",
+        f"- 后端：`{result.backend_name}`",
+        f"- 命名空间：`{golden.namespace}`",
+        f"- 语料：{len(golden.chunks)} 块；用例：{len(golden.cases)} 条"
+        f"（可回答 {answerable} / 超纲 {len(golden.cases) - answerable}）",
+        f"- 评测位置：k={result.k}，候选数见运行参数",
+        f"- 相关性判定：chunk_id 精确匹配；召回/排序指标仅统计可回答用例",
+        "",
+        "## 阈值扫描",
+        "",
+        "| 阈值 | Recall@k | MRR@k | Precision@k | nDCG@k | F1@k | 应答率 | 拒答率 | 拒答准确率 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for report in result.reports:
+        lines.append(
+            f"| {report.threshold:.2f} | {report.recall:.3f} | {report.mrr:.3f} | "
+            f"{report.precision:.3f} | {report.ndcg:.3f} | {report.f1:.3f} | "
+            f"{report.answerable_hit_rate:.3f} | {report.unanswerable_reject_rate:.3f} | "
+            f"{report.refusal_accuracy:.3f} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            f"F1 最高阈值：**{best.threshold:.2f}**（F1={best.f1:.3f}，"
+            f"拒答准确率={best.refusal_accuracy:.3f}）。",
+            "",
+            "> 阈值越高越保守：超纲问题更易拒答，但可回答问题也可能被过滤。",
+            "> 当前默认后端为词法 baseline，指标不代表真实向量召回质量。",
+            "",
+            f"## 失败明细（阈值 {best.threshold:.2f}）",
+            "",
+        ]
+    )
+
+    failures = [
+        r
+        for r in result.case_results[best.threshold]
+        if (not r.case.is_unanswerable and not set(r.retrieved_chunk_ids) & r.case.relevant_chunk_ids)
+        or (r.case.is_unanswerable and r.retrieved_chunk_ids)
+    ]
+    if not failures:
+        lines.append("无失败用例。")
+    else:
+        for item in failures:
+            expected = sorted(item.case.relevant_chunk_ids) or ["<应拒答>"]
+            actual = list(item.retrieved_chunk_ids) or ["<已拒答>"]
+            lines.append(
+                f"- `{item.case.id}` [{item.case.category}] {item.case.query} "
+                f"→ 期望 {expected}，实际 {actual}"
+            )
+
+    return "\n".join(lines) + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="运行 golden set 检索评测")
+    parser.add_argument("--dataset", default="eval/fixtures/golden_set.json")
+    parser.add_argument("--backend", choices=("lexical", "milvus"), default="lexical")
+    parser.add_argument("--k", type=int, default=5)
+    parser.add_argument("--candidate-k", type=int, default=20)
+    parser.add_argument("--thresholds", default=",".join(str(t) for t in DEFAULT_THRESHOLDS))
+    parser.add_argument("--out", default=None, help="报告输出路径；不指定则打印到标准输出")
+    parser.add_argument("--milvus-host", default=None)
+    parser.add_argument("--milvus-port", default=None)
+    args = parser.parse_args(argv)
+
+    golden = load_golden_set(args.dataset)
+    thresholds = tuple(float(value) for value in args.thresholds.split(",") if value.strip())
+
+    if args.backend == "milvus":
+        from .backends import create_milvus_store
+
+        factory: StoreFactory = lambda: create_milvus_store(
+            args.milvus_host, args.milvus_port
+        )
+        backend_name = "milvus"
+    else:
+        factory = LexicalVectorStore
+        backend_name = LexicalVectorStore.name
+
+    result = evaluate(
+        golden,
+        factory,
+        k=args.k,
+        candidate_k=args.candidate_k,
+        thresholds=thresholds,
+        backend_name=backend_name,
+    )
+    report = render_markdown(result)
+
+    if args.out:
+        output = Path(args.out)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text(report, encoding="utf-8")
+        print(f"报告已写入 {output}")
+    else:
+        print(report)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,212 @@
+{
+  "namespace": "eval-fixtures",
+  "_comment": "Synthetic fixture corpus for retrieval regression testing. Not business data.",
+  "corpus": [
+    {
+      "chunk_id": "adr-007-c1",
+      "document_id": "doc-adr-007",
+      "source": "adr-007.md",
+      "content": "ADR-007 决策：检索服务与生成服务解耦。检索服务只返回带分数的证据块，不调用大模型；生成服务负责把证据组织成上下文并调用生成器。这样检索能力可被 Web UI、MCP 工具等多种消费端复用，也可以脱离 Web 框架单独测试。"
+    },
+    {
+      "chunk_id": "adr-007-c2",
+      "document_id": "doc-adr-007",
+      "source": "adr-007.md",
+      "content": "ADR-007 的后果：检索与生成可以独立评测。检索质量用 Recall@k 和 MRR 衡量，生成质量单独评测。缺点是端到端延迟增加一次序列化开销，且调用方需要自己处理证据排序。"
+    },
+    {
+      "chunk_id": "api-auth-c1",
+      "document_id": "doc-api-auth",
+      "source": "api-auth.md",
+      "content": "鉴权：所有 /api/vector 端点需要在 Header 携带 X-API-Key。密钥通过环境变量 API_KEY 配置。缺少密钥返回 401，密钥无效返回 403。密钥不得写入日志。"
+    },
+    {
+      "chunk_id": "api-auth-c2",
+      "document_id": "doc-api-auth",
+      "source": "api-auth.md",
+      "content": "限流：默认每分钟 60 次请求。超过限制返回 429 状态码和 Retry-After 响应头。批量导入端点 /api/vector/ingest 的单独限额是每分钟 5 次请求。"
+    },
+    {
+      "chunk_id": "runbook-oom-c1",
+      "document_id": "doc-runbook-oom",
+      "source": "runbook-oom.md",
+      "content": "错误码 ERR_OOM_KILL_001 表示 Milvus 查询节点内存溢出。处理步骤：1) 检查 query node 内存水位；2) 降低 top_k 到 10 以下；3) 确认 collection 的 index 类型是否为 HNSW。"
+    },
+    {
+      "chunk_id": "runbook-oom-c2",
+      "document_id": "doc-runbook-oom",
+      "source": "runbook-oom.md",
+      "content": "如果内存水位持续高于 85%，需要扩容 query node 或清理过期 collection。禁止直接删除正在提供服务的 collection，应先确认流量已切换。"
+    },
+    {
+      "chunk_id": "runbook-oom-c3",
+      "document_id": "doc-runbook-oom",
+      "source": "runbook-oom.md",
+      "content": "诊断命令：使用 kubectl top pod 查看查询节点内存，使用 Milvus metrics 面板观察 query node 的 segment 数量。保留最近 24 小时日志用于事后分析。"
+    },
+    {
+      "chunk_id": "style-c1",
+      "document_id": "doc-coding-style",
+      "source": "coding-style.md",
+      "content": "Python 提交遵循 Conventional Commits，格式为 type(scope): 小写祈使句。允许的 type 包括 feat、fix、docs、refactor、test、chore。每个逻辑变更单独提交，不要堆积大提交。"
+    },
+    {
+      "chunk_id": "style-c2",
+      "document_id": "doc-coding-style",
+      "source": "coding-style.md",
+      "content": "测试文件放在 tests 目录下，命名 test_*.py。禁止在测试中断言具体字典顺序，应断言集合或语义等价。运行测试使用 conda 环境 multi-turn-task-agent。"
+    },
+    {
+      "chunk_id": "dd-c1",
+      "document_id": "doc-data-dict",
+      "source": "data-dictionary.md",
+      "content": "chunk_id 是文档块的稳定标识，由 document_id 和块序号拼接而成，格式为 document_id 加冒号加序号。document_id 由源文件路径哈希生成，同一文件重复入库不会改变标识。"
+    },
+    {
+      "chunk_id": "dd-c2",
+      "document_id": "doc-data-dict",
+      "source": "data-dictionary.md",
+      "content": "score 字段表示余弦相似度，范围 0 到 1，不是答案置信度。低于 similarity_threshold 的命中会被过滤掉，默认阈值是 0.5。过滤在检索服务中完成。"
+    },
+    {
+      "chunk_id": "deploy-c1",
+      "document_id": "doc-deploy",
+      "source": "deploy.md",
+      "content": "Milvus 以 standalone 模式部署在 Docker 中，gRPC 端口 19530，HTTP 端口 9091。应用通过环境变量 MILVUS_HOST 和 MILVUS_PORT 连接。启动前确认端口未被占用。"
+    },
+    {
+      "chunk_id": "deploy-c2",
+      "document_id": "doc-deploy",
+      "source": "deploy.md",
+      "content": "生产环境必须配置 Milvus 的数据卷持久化。单次查询的 top_k 建议不超过 20，更大的候选集应通过分页或游标实现。升级前先备份元数据。"
+    },
+    {
+      "chunk_id": "deploy-c3",
+      "document_id": "doc-deploy",
+      "source": "deploy.md",
+      "content": "回滚方案：保留上一版本的 Milvus 镜像标签和集合快照。回滚前停止写入流量，确认集合快照可加载，再切换应用连接地址。"
+    }
+  ],
+  "cases": [
+    {
+      "id": "f001",
+      "query": "所有 /api/vector 端点如何鉴权？缺少密钥会怎样？",
+      "relevant_chunk_ids": ["api-auth-c1"],
+      "category": "factual"
+    },
+    {
+      "id": "f002",
+      "query": "检索服务和生成服务为什么要解耦？",
+      "relevant_chunk_ids": ["adr-007-c1"],
+      "category": "factual"
+    },
+    {
+      "id": "f003",
+      "query": "chunk_id 的格式是什么？",
+      "relevant_chunk_ids": ["dd-c1"],
+      "category": "factual"
+    },
+    {
+      "id": "f004",
+      "query": "Milvus 的 gRPC 端口是多少？",
+      "relevant_chunk_ids": ["deploy-c1"],
+      "category": "factual"
+    },
+    {
+      "id": "f005",
+      "query": "超过限流阈值返回什么状态码？",
+      "relevant_chunk_ids": ["api-auth-c2"],
+      "category": "factual"
+    },
+    {
+      "id": "f006",
+      "query": "score 字段代表什么含义？",
+      "relevant_chunk_ids": ["dd-c2"],
+      "category": "factual"
+    },
+    {
+      "id": "i001",
+      "query": "ERR_OOM_KILL_001 错误码怎么处理？",
+      "relevant_chunk_ids": ["runbook-oom-c1"],
+      "category": "identifier"
+    },
+    {
+      "id": "i002",
+      "query": "ADR-007 的决策内容是什么？",
+      "relevant_chunk_ids": ["adr-007-c1"],
+      "category": "identifier"
+    },
+    {
+      "id": "i003",
+      "query": "type(scope): 小写祈使句这种提交格式在哪个规范里？",
+      "relevant_chunk_ids": ["style-c1"],
+      "category": "identifier"
+    },
+    {
+      "id": "c001",
+      "query": "检索服务和生成服务的职责与评测方式有什么区别？",
+      "relevant_chunk_ids": ["adr-007-c1", "adr-007-c2"],
+      "category": "comparison"
+    },
+    {
+      "id": "c002",
+      "query": "ERR_OOM_KILL_001 的应急处置和内存水位告警怎么配合？",
+      "relevant_chunk_ids": ["runbook-oom-c1", "runbook-oom-c2"],
+      "category": "comparison"
+    },
+    {
+      "id": "c003",
+      "query": "chunk_id 和 score 分别表示什么？",
+      "relevant_chunk_ids": ["dd-c1", "dd-c2"],
+      "category": "comparison"
+    },
+    {
+      "id": "p001",
+      "query": "向量召回的相似度过低会被丢弃吗？",
+      "relevant_chunk_ids": ["dd-c2"],
+      "category": "paraphrase"
+    },
+    {
+      "id": "p002",
+      "query": "密钥应该放在哪里配置？",
+      "relevant_chunk_ids": ["api-auth-c1"],
+      "category": "paraphrase"
+    },
+    {
+      "id": "p003",
+      "query": "文档块的唯一标识是怎么生成的？",
+      "relevant_chunk_ids": ["dd-c1"],
+      "category": "paraphrase"
+    },
+    {
+      "id": "p004",
+      "query": "查询节点内存不够时能直接删集合吗？",
+      "relevant_chunk_ids": ["runbook-oom-c2"],
+      "category": "paraphrase"
+    },
+    {
+      "id": "u001",
+      "query": "公司的差旅报销标准是多少？",
+      "relevant_chunk_ids": [],
+      "category": "unanswerable"
+    },
+    {
+      "id": "u002",
+      "query": "当前生产环境使用的是什么型号的 GPU？",
+      "relevant_chunk_ids": [],
+      "category": "unanswerable"
+    },
+    {
+      "id": "u003",
+      "query": "这个项目的负责人是谁？",
+      "relevant_chunk_ids": [],
+      "category": "unanswerable"
+    },
+    {
+      "id": "u004",
+      "query": "2027 年的季度目标是什么？",
+      "relevant_chunk_ids": [],
+      "category": "unanswerable"
+    }
+  ]
+}
