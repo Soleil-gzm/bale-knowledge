@@ -2,7 +2,7 @@
 
 Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检索问答项目。它支持文档上传、文本切分、向量化、相似度检索、带参考来源的生成回答，并提供可脱离 Web 框架使用的检索契约和应用服务。
 
-当前版本已完成基础上传安全、Milvus 集合操作修复以及领域服务解耦。项目仍采用同步文档入库和单向量检索，适合本地开发、协议集成和小规模知识库实验。
+当前版本已完成地基修复（多集合并发隔离、块/文档级引用坐标、结构化 `filters` 等值过滤）、golden set 评测框架与本地 ollama 真实向量基线、默认本地 ollama Embedding（可选 DashScope）、生成失败的显式错误契约，以及与上游 Agent harness 的内置只读工具 + 只读 MCP server 双路径集成。项目仍采用同步文档入库和单路向量检索，适合本地开发、协议集成和小规模知识库实验。
 
 ## 文档
 
@@ -19,6 +19,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检�
 - **文档入库**：通过 multipart 上传文件，完成加载、递归切分、Embedding 和 Milvus 写入。
 - **多格式加载**：TXT、PDF、CSV 使用当前显式依赖即可处理；DOC/DOCX/XLS/XLSX 通过 LangChain 可选加载器接入，需安装相应额外依赖。
 - **向量检索**：Milvus 使用 COSINE 度量和 HNSW 索引，返回真实相似度分数，并按阈值过滤。
+- **结构化过滤**：`RetrievalService` 支持等值 `filters`，翻译为带字段白名单与值转义的 Milvus 表达式（HTTP 接口暂未暴露，仅 Python 服务调用方可直接使用）。
 - **生成问答**：通过 OpenAI-compatible API 生成回答，同时返回检索内容、元数据和分数。
 - **独立检索契约**：`Retriever.search()` 和 `SearchHit` 不依赖 Flask、Milvus 或 LangChain，可供其他 Python 调用方使用。
 - **只读 MCP server**：`python -m backend.mcp_server` 暴露单一 `search_knowledge` 工具，同一份检索服务可被任意 MCP 客户端复用；不暴露生成、上传与清空集合。
@@ -33,7 +34,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检�
 - SQL 元数据数据库、原始文件对象存储和文档版本管理。
 - 异步 Ingest Worker、幂等键、任务租约和失败恢复。
 - BM25、RRF、Neural Rerank 或混合检索。
-- 结构化 Metadata/ACL Filter；新 `filters` 参数的真实 Milvus 路径会显式返回 `NotImplementedError`。
+- 基于 ACL、密级或租户维度的授权级 Metadata Filter（等值 `filters` 已支持，见核心特性）。
 - 严格证据拒答、标准化 Citation、TokenBudget 和忠实度评测。
 - 用户认证、权限审批、多租户隔离和生产级 API 安全策略。
 - FastAPI、Dockerfile、Docker Compose 和自动化前端测试。
