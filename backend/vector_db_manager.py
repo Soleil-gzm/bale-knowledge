@@ -31,6 +31,7 @@ from langchain_community.embeddings import DashScopeEmbeddings
 from langchain_milvus import Milvus
 
 from backend.adapters.ollama_embeddings import OllamaEmbeddings
+from backend.domain.errors import IngestionError
 from langchain_core.documents import Document
 from langchain_community.document_loaders import (
     TextLoader,
@@ -266,7 +267,7 @@ class VectorDatabaseManager:
 
         except Exception as e:
             logger.error(f"加载文档失败 {file_path}: {e}")
-            return []
+            raise IngestionError(cause=e) from e
 
     def split_documents(self, documents: List[Document]) -> List[Document]:
         """切分文档"""
@@ -277,7 +278,7 @@ class VectorDatabaseManager:
             return split_docs
         except Exception as e:
             logger.error(f"文档切分失败: {e}")
-            return documents
+            raise IngestionError(cause=e) from e
 
     def add_documents_to_db(self, documents: List[Document], collection_name: str = None):
         """
@@ -406,7 +407,7 @@ class VectorDatabaseManager:
             return self.embeddings.embed_documents(texts)
         except Exception as e:
             logger.error(f"生成嵌入向量失败: {e}")
-            return []
+            raise IngestionError(cause=e) from e
 
     def search(self, query: str, k: int = 5, filter_expression: str = None, collection_name: Optional[str] = None) -> List[Tuple[Document, float]]:
         """

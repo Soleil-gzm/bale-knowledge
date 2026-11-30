@@ -35,3 +35,14 @@ class GenerationError(KnowledgeError):
 
     code = "generation_failed"
     public_message = "生成服务暂时不可用，请稍后重试。"
+
+
+class IngestionError(KnowledgeError):
+    """入库阶段失败：文档加载、切分或 Embedding 出错。
+
+    用于取代底层「吞异常并返回空列表 / 原文」的行为，避免静默丢语料或
+    把未切分的超大文档写进向量库。
+    """
+
+    code = "ingestion_failed"
+    public_message = "文档处理失败，请检查文件内容或稍后重试。"
