@@ -80,15 +80,28 @@ DASHSCOPE_API_KEY=sk-...
 
 ### 3.2 更换生成模型
 
-生成适配器只读取 `DASHSCOPE_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`：
+生成适配器只读取 `DASHSCOPE_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`。三者都是 OpenAI-compatible 配置，因此生成端天然支持 DashScope、本地 ollama 和任意 OpenAI-compatible 服务：
 
 ```dotenv
-LLM_BASE_URL=https://api.deepseek.com/v1
-LLM_MODEL=deepseek-chat
-DASHSCOPE_API_KEY=sk-...   # 这里仍承载 LLM Key
+# DashScope（默认，需真实 Key）
+LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+LLM_MODEL=qwen-plus
+DASHSCOPE_API_KEY=sk-...
+
+# 本地 ollama（无外网、无需真实 Key；本机已验证 qwen2.5:7b）
+# LLM_BASE_URL=http://127.0.0.1:11434/v1
+# LLM_MODEL=qwen2.5:7b
+# DASHSCOPE_API_KEY=ollama   # 占位即可：ollama 不校验 Key，但 OpenAI 客户端要求非空
+
+# 其他 OpenAI-compatible 服务
+# LLM_BASE_URL=https://api.deepseek.com/v1
+# LLM_MODEL=deepseek-chat
+# DASHSCOPE_API_KEY=sk-...
 ```
 
-**当前实现没有独立的 `LLM_API_KEY`**，所以即使换用其他生成服务，也必须把对应 Key 写进 `DASHSCOPE_API_KEY`；同一个变量仍用于 Embedding。
+**当前实现没有独立的 `LLM_API_KEY`**，所以即使换用其他生成服务，也必须把对应 Key 写进 `DASHSCOPE_API_KEY`；ollama 场景填任意非空占位值即可。Embedding 与生成是两个独立选择：`EMBEDDING_PROVIDER` 只管 Embedding，`LLM_*` 只管生成，可自由组合（例如本地 ollama embedding + DashScope 生成，或反过来）。
+
+**当前 DashScope Key 未配置时生成端不可用**：`/search` 纯检索仍可正常演示；`/query` 会走生成失败文案。快速本地验证建议把 `LLM_*` 切到 ollama。
 
 ### 3.3 维度约束
 

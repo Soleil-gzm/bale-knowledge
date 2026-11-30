@@ -76,6 +76,16 @@ cp .env.example backend/.env
 
 不要将真实 `backend/.env` 或 API Key 提交到 Git。更换 Base URL 时，应确认该服务接受当前认证方式和 OpenAI-compatible Chat Completions 请求。
 
+**本地快速验证生成端**：生成适配器是 OpenAI-compatible 的，可直接切到本机 ollama，无需外网和真实 Key（本机已验证 `qwen2.5:7b`）：
+
+```dotenv
+LLM_BASE_URL=http://127.0.0.1:11434/v1
+LLM_MODEL=qwen2.5:7b
+DASHSCOPE_API_KEY=ollama   # 占位，ollama 不校验；OpenAI 客户端要求非空
+```
+
+前提：ollama 服务已启动且模型已拉取。Embedding（`EMBEDDING_PROVIDER`）与生成（`LLM_*`）是独立配置，可分别切换。
+
 配置读取顺序、Embedding 备用路径、集合维度约束和前端地址修改见[配置参考](configuration.md)。
 
 ## 4. 准备并检查 Milvus
@@ -294,7 +304,7 @@ npm run build
 
 ### 检索有结果但回答生成失败
 
-检查 `LLM_BASE_URL`、`LLM_MODEL` 和 API Key。纯 `/search` 不依赖生成模型，可用来区分检索问题与生成问题。
+检查 `LLM_BASE_URL`、`LLM_MODEL` 和 API Key。常见情形：默认 DashScope 但本机未配置 `DASHSCOPE_API_KEY`，生成会失败。快速本地验证可切到 ollama（`LLM_BASE_URL=http://127.0.0.1:11434/v1`、`LLM_MODEL=qwen2.5:7b`、`DASHSCOPE_API_KEY=ollama` 占位），无需外网和真实 Key。纯 `/search` 不依赖生成模型，可用来区分检索问题与生成问题。
 
 ### 上传返回 400 或 413
 
