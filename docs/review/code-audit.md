@@ -9,9 +9,20 @@
 - 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
   ```
   conda run -n multi-turn-task-agent python -m pytest -q
-  # 35 passed, 1 skipped, 6.47s（1 条 langchain-community 停用警告）
+  # 42 passed, 1 skipped（1 条 langchain-community 停用警告）
   ```
   `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
+
+## 1.1 修复状态（本次审查后）
+
+| 编号 | 状态 | 说明 |
+|---|---|---|
+| P0-2 | 已修复 | `VectorDatabaseManager` 改为按集合名隔离 store 缓存 + 锁；新增 2 项并发回归测试 |
+| P1-1 | 已修复 | `filters` 翻译为带白名单/转义的 Milvus 表达式；共享契约测试补齐 filters 场景 |
+| P1-3 | 已修复 | 入库注入稳定 `document_id`/`chunk_id`，HTTP 响应显式暴露定位字段 |
+| P0-3 | 待修复 | Embedding 回退维度校验 |
+| P1-2 | 待修复 | 生成错误仍以 HTTP 200 + `success: true` 返回 |
+| P2-x | 待评估 | 见第 3 节表格 |
 
 ## 2. 实现阶段评估
 
@@ -33,7 +44,7 @@
 - `vector_db_manager.py` 用单个 `self.vectorstore` + `self.collection_name` 表示"当前集合"。
 - `add_documents_to_db` 与 `search` 在目标集合与当前集合不同时会重新加载并覆写这两个实例字段。
 - Flask 默认多线程，两个并发请求操作不同 `collection_name` 会互相踩踏，可能把数据写入错误集合或从错误集合返回结果，且无日志。
-- 修复方向：按集合名缓存 store，或对 Manager 做请求级实例化，消除共享可变状态。
+- 已修复：按集合名缓存 store（`_stores` + 锁），默认集合名不再被写入操作改写，`vectorstore` 保留为兼容属性。
 
 **P0-3 · Embedding 回退维度灾难（运行时崩溃风险）**
 - `_init_embeddings` 在 DashScope 失败时静默切到 `all-MiniLM-L6-v2`（384 维），默认 `text-embedding-v1` 为 1024 维。
@@ -46,7 +57,7 @@
 - 领域协议 `Retriever.search(filters=...)` 与 `FakeRetriever` 支持 metadata 等值过滤。
 - 真实 `RetrievalService.search_sync` 遇非空 `filters` 直接抛 `NotImplementedError`；可用的是另一个参数 `filter_expression`。
 - 共享契约测试只覆盖 namespace / top_k / order / 空结果，未覆盖 filters。
-- 后果：按协议 + Fake 编写的调用方切到真实实现即崩。
+- 已修复：`filters` 等值条件翻译为 Milvus 表达式（字段白名单 + 值转义），与 Fake 语义对齐；契约测试补齐该场景。
 
 **P1-2 · 生成错误被包装成成功响应**
 - `GenerationService.answer` 捕获所有异常，返回 `question_type="错误"` 的 `Answer`；API 一律返回 HTTP 200 + `success: true`。
@@ -56,7 +67,7 @@
 **P1-3 · 引用只有文件名，没有可定位坐标**
 - `SearchHit` 定义了 `chunk_id` / `document_id`，`MilvusVectorStore._to_hit` 从 metadata 读取。
 - 入库时 `Chunk.metadata` 来自 `LegacyDocumentProcessor`，直接透传 loader 的 metadata（通常只有 `source` / `page`），从未注入 `chunk_id`。
-- 后果：所谓"带参考来源"实际只有文件名 + 文本片段，没有块 ID / 页码 / 行号等可追溯坐标。
+- 已修复：`LegacyDocumentProcessor` 在切分后注入稳定 `document_id` / `chunk_id`，HTTP 响应顶层显式暴露 `source` / `chunk_id` / `document_id` / `page`。
 
 ### P2 — 健壮性与工程细节
 
@@ -74,9 +85,9 @@
 
 ## 4. 技术栈盘点
 
-**已实现**：Flask Blueprint + Vue 3/Vite；Milvus + pymilvus 向量检索与多集合管理；DashScope / OpenAI 兼容客户端 + Embedding；PDF/DOCX/XLSX 解析 + LangChain 切分；DDD 分层 + Protocol 端口 + 组合根依赖注入；pytest 契约测试 + Fake 适配器 + 兼容门面。
+**已实现**：Flask Blueprint + Vue 3/Vite；Milvus + pymilvus 向量检索与多集合管理；DashScope / OpenAI 兼容客户端 + Embedding；PDF/DOCX/XLSX 解析 + LangChain 切分；等值 metadata 过滤；块/文档级引用定位；DDD 分层 + Protocol 端口 + 组合根依赖注入；pytest 契约测试 + Fake 适配器 + 兼容门面。
 
-**未实现**：BM25 + 向量 + RRF 多路召回；Cross-Encoder 级联重排；可用的 metadata 过滤；块/页码级引用；golden set 与 Recall@k 评测。
+**未实现**：BM25 + 向量 + RRF 多路召回；Cross-Encoder 级联重排；golden set 与 Recall@k 评测。
 
 ## 5. 与上游 Agent 的集成契约
 
