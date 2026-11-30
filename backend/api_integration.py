@@ -27,6 +27,20 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 
+def serialize_hit(hit) -> dict:
+    """序列化检索证据，显式暴露可定位字段供调用方引用。"""
+    metadata = dict(hit.metadata)
+    return {
+        "content": hit.content,
+        "metadata": metadata,
+        "score": hit.score,
+        "source": getattr(hit, "source", None) or metadata.get("source"),
+        "chunk_id": getattr(hit, "chunk_id", None) or metadata.get("chunk_id"),
+        "document_id": getattr(hit, "document_id", None) or metadata.get("document_id"),
+        "page": metadata.get("page"),
+    }
+
+
 def init_vector_system(
     milvus_host: str = None,
     milvus_port: str = None,
@@ -136,14 +150,7 @@ def query_documents():
             'question': question,
             'answer': result.answer,
             'question_type': result.question_type,
-            'sources': [
-                {
-                    'content': hit.content,
-                    'metadata': hit.metadata,
-                    'score': hit.score
-                }
-                for hit in result.sources
-            ]
+            'sources': [serialize_hit(hit) for hit in result.sources]
         })
 
     except Exception as e:
@@ -187,14 +194,7 @@ def search_similar():
         return jsonify({
             'success': True,
             'query': query,
-            'results': [
-                {
-                    'content': hit.content,
-                    'metadata': hit.metadata,
-                    'score': hit.score
-                }
-                for hit in results
-            ]
+            'results': [serialize_hit(hit) for hit in results]
         })
 
     except Exception as e:

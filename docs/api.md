@@ -101,13 +101,18 @@ curl -X POST http://127.0.0.1:5000/api/vector/search \
     {
       "content": "检索返回内容、元数据和相似度分数。",
       "metadata": {"source": "sample.txt"},
-      "score": 0.83
+      "score": 0.83,
+      "source": "sample.txt",
+      "chunk_id": "a1b2c3d4e5f60718:0000",
+      "document_id": "a1b2c3d4e5f60718",
+      "page": null
     }
   ]
 }
 ```
 
 - 结果先按 Milvus 相似度返回，再由 `RetrievalService` 过滤低于 `0.5` 的命中。
+- `source` / `chunk_id` / `document_id` / `page` 来自入库时注入的 metadata，供引用定位；`page` 仅 PDF 等带页码的文档有值，其余为 `null`。
 - 结构化 `filters` 未在 HTTP 暴露；`filter_expression` 只用于旧接口兼容，不适合作为不受信用户的通用过滤语言。
 - 该接口不调用生成模型，可用于区分「检索问题」与「生成问题」。
 
@@ -148,7 +153,11 @@ curl -X POST http://127.0.0.1:5000/api/vector/query \
     {
       "content": "检索接口返回 SearchHit……",
       "metadata": {"source": "sample.txt"},
-      "score": 0.81
+      "score": 0.81,
+      "source": "sample.txt",
+      "chunk_id": "a1b2c3d4e5f60718:0000",
+      "document_id": "a1b2c3d4e5f60718",
+      "page": null
     }
   ]
 }

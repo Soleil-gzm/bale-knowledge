@@ -121,6 +121,10 @@ def test_search_api_passes_metadata_filter(monkeypatch):
             "content": "matched",
             "metadata": {"kb_id": "docs"},
             "score": 0.8,
+            "source": None,
+            "chunk_id": None,
+            "document_id": None,
+            "page": None,
         }],
     }
     assert retriever.kwargs == {
@@ -162,6 +166,10 @@ def test_query_api_does_not_report_synthetic_confidence(monkeypatch):
             "content": "evidence",
             "metadata": {"source": "guide.md"},
             "score": 0.8,
+            "source": "guide.md",
+            "chunk_id": None,
+            "document_id": None,
+            "page": None,
         }],
     }
 
