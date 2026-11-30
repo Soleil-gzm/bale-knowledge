@@ -154,7 +154,7 @@ query + collection_name + k
 → VectorDatabaseManager.search
 → COSINE 向量检索
 → SearchHit[]
-→ 默认 0.5 阈值过滤
+→ 阈值过滤（默认 0.5，可用 `SIMILARITY_THRESHOLD` 覆盖）
 → HTTP JSON 或 Python 返回值
 ```
 

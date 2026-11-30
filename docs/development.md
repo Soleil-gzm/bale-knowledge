@@ -53,6 +53,12 @@ python -m pip check
 
 默认测试完全离线：不连接 Milvus、不调用 Embedding/LLM API。
 
+检索质量评测（离线词法基线，不需要 Milvus 或网络；其他后端见[评测指南](../eval/README.md)）：
+
+```bash
+python -m eval.runner --backend lexical --out eval/reports/lexical-baseline.md
+```
+
 真实 Milvus smoke：
 
 ```bash
@@ -74,6 +80,13 @@ smoke 使用固定 16 维测试 Embedding 和随机临时集合，验证写入�
 | `tests/test_api_uploads.py` | Flask 上传边界：扩展名、大小、临时文件清理 |
 | `tests/test_collection_lifecycle.py` | Flask 集合信息与清空语义 |
 | `tests/test_retrieval.py` | 检索适配与阈值行为 |
+| `tests/test_collection_isolation.py` | 多集合并发隔离，避免 store 缓存互相踩踏 |
+| `tests/test_eval.py` | 评测指标、阈值过滤复用与后端确定性 |
+| `tests/test_embedding_provider.py` | Embedding provider 配置、校验与不回退 |
+| `tests/test_api_query.py` | `/query` 成功响应、三类失败、参数与非 JSON 请求 |
+| `tests/test_generator_errors.py` | 生成失败抛领域异常且不外泄上游细节 |
+| `tests/test_p2_hardening.py` | `top_k` 校验、`max_results` 截断、入库失败显式化与阈值配置 |
+| `tests/test_hybrid.py` | RRF 融合、归一化、去重与混合存储双路行为 |
 | `tests/test_milvus_smoke.py` | 真实 Milvus 生命周期（显式启用） |
 
 ### 3.3 编写测试的约定
