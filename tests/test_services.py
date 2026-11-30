@@ -1,5 +1,3 @@
-import pytest
-
 from backend.domain.models import Chunk, SearchHit
 from backend.services.collections import CollectionService
 from backend.services.generation import GenerationService
@@ -83,14 +81,29 @@ def test_retrieval_service_applies_threshold_and_preserves_legacy_filter():
     assert store.calls == [("search", "query", "docs", 3, 'kb_id == "docs"')]
 
 
-def test_retrieval_service_rejects_unimplemented_structured_filters():
+def test_retrieval_service_translates_structured_filters():
     store = FakeStore()
     service = RetrievalService(store)
 
-    with pytest.raises(NotImplementedError, match="K3"):
-        service.search_sync("query", namespace="docs", filters={"kb_id": "docs"})
+    service.search_sync("query", namespace="docs", filters={"kb_id": "docs"})
 
-    assert store.calls == []
+    assert store.calls == [("search", "query", "docs", 5, 'kb_id == "docs"')]
+
+
+def test_retrieval_service_combines_legacy_and_structured_filters():
+    store = FakeStore()
+    service = RetrievalService(store)
+
+    service.search_sync(
+        "query",
+        namespace="docs",
+        filter_expression='archived == false',
+        filters={"kb_id": "docs"},
+    )
+
+    assert store.calls == [
+        ("search", "query", "docs", 5, '(archived == false) and (kb_id == "docs")')
+    ]
 
 
 def test_generation_service_builds_context_and_returns_search_hit_sources():

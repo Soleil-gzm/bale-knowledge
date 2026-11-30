@@ -2,12 +2,41 @@
 
 import asyncio
 import logging
+import re
 from typing import Any
 
 from backend.domain.models import SearchHit
 from backend.domain.ports import VectorStore
 
 logger = logging.getLogger(__name__)
+
+_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def filters_to_expression(filters: dict[str, Any] | None) -> str | None:
+    """把等值 filters 翻译为 Milvus 表达式；字段与值做白名单和转义。
+
+    仅支持标量等值匹配，与 FakeRetriever 的语义一致。不支持的字段类型
+    直接拒绝，避免把不受信输入拼成任意表达式。
+    """
+    if not filters:
+        return None
+
+    clauses = []
+    for key, value in filters.items():
+        if not isinstance(key, str) or not _IDENTIFIER.fullmatch(key):
+            raise ValueError(f"非法过滤字段: {key!r}")
+        if isinstance(value, bool):
+            literal = "true" if value else "false"
+        elif isinstance(value, (int, float)):
+            literal = str(value)
+        elif isinstance(value, str):
+            escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+            literal = f'"{escaped}"'
+        else:
+            raise ValueError(f"过滤字段 {key!r} 的类型不受支持: {type(value).__name__}")
+        clauses.append(f"{key} == {literal}")
+    return " and ".join(clauses)
 
 
 class RetrievalService:
@@ -30,16 +59,23 @@ class RetrievalService:
         top_k: int = 5,
         filter_expression: str | None = None,
     ) -> list[SearchHit]:
-        """同步检索；filter_expression 仅用于旧 API 兼容路径。"""
-        if filters:
-            raise NotImplementedError("结构化 Metadata Filter 将在 K3 实现")
+        """同步检索；结构化 filters 被翻译为 Milvus 过滤表达式。"""
+        translated = filters_to_expression(filters)
+        if translated:
+            expression = (
+                f"({filter_expression}) and ({translated})"
+                if filter_expression
+                else translated
+            )
+        else:
+            expression = filter_expression
 
         try:
             results = self.store.search(
                 query,
                 namespace=namespace,
                 top_k=top_k,
-                filter_expression=filter_expression,
+                filter_expression=expression,
             )
             hits = [hit for hit in results if hit.score >= self.similarity_threshold]
             logger.info(
