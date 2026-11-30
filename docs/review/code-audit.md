@@ -96,14 +96,15 @@
 
 **已实现**：Flask Blueprint + Vue 3/Vite；Milvus + pymilvus 向量检索与多集合管理；DashScope / OpenAI 兼容客户端 + Embedding；PDF/DOCX/XLSX 解析 + LangChain 切分；等值 metadata 过滤；块/文档级引用定位；DDD 分层 + Protocol 端口 + 组合根依赖注入；只读 MCP server（`FastMCP`，单一 `search_knowledge` 工具）；pytest 契约测试 + Fake 适配器 + 兼容门面。
 
-**评测基础设施**：已有 golden set 评测框架（`eval/`），含 **49 块合成语料、42 条五类标注问题**（factual 12 / identifier 7 / comparison 7 / paraphrase 8 / unanswerable 8），支持 Recall@k/MRR/nDCG/拒答准确率与阈值扫描，并提供拒答策略对比（`eval/policies.py`）。三个后端各有一份基线：离线词法（@0.0 Recall 0.941 / 拒答 0.810）、milvus-lite + 本地 ollama 真实向量（@0.5 Recall 0.882 / 拒答 **0.952**）、词法 + 向量 RRF（@0.50–0.90 Recall **0.956** / 拒答 0.857）。
+**评测基础设施**：已有 golden set 评测框架（`eval/`），含 **49 块合成语料、42 条五类标注问题**（factual 12 / identifier 7 / comparison 7 / paraphrase 8 / unanswerable 8），支持 Recall@k/MRR/nDCG/拒答准确率与阈值扫描，并提供拒答策略对比（`eval/policies.py`）。三个后端各有一份基线：离线词法（@0.0 Recall 0.941 / 拒答 0.810）、milvus-lite + 本地 ollama 真实向量（@0.5 Recall 0.882 / 拒答 **0.952**）、词法 + 向量 RRF（@0.50–0.90 Recall **0.956** / 拒答 0.857）；三者各有一份叠加 `Qwen3-Reranker-0.6B` 重排的对照报告。
 
-两组对照实验的结论：
+三组对照实验的结论：
 
 1. **混合召回**：语料扩容到 49 块后天花板消失，融合出现可测召回提升（+0.074）且阈值区间更宽，但拒答准确率下降 0.095 —— 融合放大了「超纲问题也能凑出高分命中」。按「验证有效才上生产」的约定未上移（`eval/reports/hybrid-comparison.md`）。
 2. **低分拒答**：固定阈值 0.50，比较「不拒答 / 仅阈值 / 阈值+top1 底线」。加底线只降低有效召回、不改善拒答：漏出去的 2 条超纲问题 top1 为 0.635/0.659，而漏召的可回答问题 top1 高达 0.698，**分数区间重叠**，说明 COSINE 衡量的是「像不像」而非「能不能答」。因此 `ABSTAIN_MIN_SCORE` 能力保留、默认关闭（`eval/reports/abstain-policy.md`）。
+3. **交叉编码器重排**：`Qwen3-Reranker-0.6B` 对 20 条候选做 query-document 联合打分。同为不过滤时 MRR 0.819→0.887、nDCG 0.837→0.891，排序收益确定；同拒答准确率（0.952）下超纲拒答 0.750→0.875、有效召回 0.882→0.899，属边际改善。20 候选单次 265 ms（4060 bf16）、模型 1.2 GB，且重排后 hybrid 与单路结果重合（RRF 的多样性收益被吸收），因此同样只保留在评测侧（`eval/reports/rerank-comparison.md`）。
 
-**未实现（生产侧）**：BM25 + 向量 + RRF 多路召回（评测侧已有对照实验）；Cross-Encoder 级联重排（下一步优先项，用于解决高分区噪声）；查询改写；忠实度评测。检索层低分拒答已实现但默认关闭。生成端提示词已要求严格依据参考资料作答。
+**未实现（生产侧）**：BM25 + 向量 + RRF 多路召回（评测侧已有对照实验）；Cross-Encoder 级联重排（评测侧已验证排序收益与成本，尚未接生产）；查询改写；忠实度评测。检索层低分拒答已实现但默认关闭。生成端提示词已要求严格依据参考资料作答。
 
 ## 5. 与上游 Agent 的集成契约
 

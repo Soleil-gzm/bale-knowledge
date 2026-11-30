@@ -88,6 +88,7 @@ smoke 使用固定 16 维测试 Embedding 和随机临时集合，验证写入�
 | `tests/test_p2_hardening.py` | `top_k` 校验、`max_results` 截断、入库失败显式化与阈值配置 |
 | `tests/test_hybrid.py` | RRF 融合、归一化、去重与混合存储双路行为 |
 | `tests/test_abstention.py` | 检索层低分拒答判定、短路行为与 `ABSTAIN_MIN_SCORE` 解析 |
+| `tests/test_rerank.py` | 重排包装的顺序改写、候选截断、分数缓存与缓存失效（模型用替身，不加载权重） |
 | `tests/test_policies.py` | 拒答策略对比（不拒答 / 仅阈值 / 低分底线）的口径与指标 |
 | `tests/test_milvus_smoke.py` | 真实 Milvus 生命周期（显式启用） |
 

@@ -14,7 +14,8 @@
 | `dataset.py` | 数据加载与引用完整性校验 |
 | `metrics.py` | Recall@k / Precision@k / MRR / nDCG@k 纯函数 |
 | `policies.py` | 拒答策略对比（不拒答 / 仅阈值 / 阈值+低分底线），复用生产判定函数 |
-| `backends.py` | 可插拔检索后端：离线词法 baseline、milvus-lite + ollama、网络版 Milvus、词法 + 向量 RRF 融合（仅评测） |
+| `backends.py` | 可插拔检索后端：离线词法 baseline、milvus-lite + ollama、网络版 Milvus、词法 + 向量 RRF 融合、可选交叉编码器重排包装（均仅评测） |
+| `../backend/adapters/qwen_reranker.py` | Qwen3-Reranker 适配器；仅在传 `--rerank-model` 时导入，默认不引入 torch 依赖 |
 | `runner.py` | 执行器：阈值扫描、报告渲染、命令行入口 |
 | `reports/` | 运行产出的报告（当前基线结果） |
 | `tests/test_eval.py` | 评测框架自身的正确性测试（在 `tests/` 下） |
@@ -48,15 +49,29 @@ conda run -n multi-turn-task-agent python -m eval.runner \
   --backend hybrid --db-path eval/.milvus-db/cmp-hybrid.db \
   --thresholds 0.5,0.6,0.7,0.8,0.9,0.95 \
   --out eval/reports/hybrid-baseline.md
+
+# 召回后加 Qwen3-Reranker 交叉编码器重排（需本地权重 + torch，见下）
+conda run -n multi-turn-task-agent python -m eval.runner \
+  --backend ollama --rerank-model E:/models/Qwen3-Reranker-0.6B \
+  --recall-k 20 --thresholds 0.0,0.3,0.5,0.6,0.7,0.8,0.9 \
+  --db-path eval/.milvus-db/rerank.db \
+  --out eval/reports/ollama-rerank.md
 ```
+
+重排需要 `torch`、`transformers` 与本地 `Qwen3-Reranker-0.6B` 权重（约 1.2 GB），
+依赖清单见根目录 `requirements-rerank.txt`（**不进** `requirements.txt`，默认路径
+不会拉 2.5 GB 的 torch）。**不传 `--rerank-model` 时完全不加载**，评测框架的默认
+依赖不变。ollama 没有 rerank 端点，也没有官方 reranker 模型，因此重排只能走
+transformers，与 embedding 走 ollama 不冲突。`--device cuda` 可显式指定显卡，默认
+自动探测。
 
 `--backend hybrid` 需要 ollama 服务与 `qwen3-embedding:0.6b`，与 `ollama` 后端前提相同；词法一路是进程内 TF-IDF，无额外依赖。
 
 ### 为什么用 ollama 替代 HuggingFace
 
-项目原始地基来自教程，默认走 DashScope（需 API Key）并在失败时回退到 HuggingFace Embeddings（需从 `huggingface.co` 下载模型）。国内网络下这两条路径都不可靠。`ollama` 后端走本地服务与已拉取的模型（默认 `qwen3-embedding:0.6b`，1024 维），全程无外部网络、无 torch 依赖，适合本地开发与评测。若需容器化，ollama 服务按现有 harness 的 Docker 方式部署。
+项目原始地基来自教程，默认走 DashScope（需 API Key）并在失败时回退到 HuggingFace Embeddings（需从 `huggingface.co` 下载模型）。国内网络下这两条路径都不可靠。`ollama` 后端走本地服务与已拉取的模型（默认 `qwen3-embedding:0.6b`，1024 维），全程无外部网络、无 torch 依赖，默认评测路径不需要额外安装（只有重排实验例外）。若需容器化，ollama 服务按现有 harness 的 Docker 方式部署。
 
-常用参数：`--backend`（`lexical` / `ollama` / `milvus` / `hybrid`）、`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`、`--policy-threshold`（策略对比所用固定阈值，默认 0.5）、`--abstain-floors`（低分底线候选，留空则不输出策略对比）、`--dataset`、`--out`。
+常用参数：`--backend`（`lexical` / `ollama` / `milvus` / `hybrid`）、`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`、`--policy-threshold`（策略对比所用固定阈值，默认 0.5）、`--abstain-floors`（低分底线候选，留空则不输出策略对比）、`--rerank-model`（提供则启用重排）、`--recall-k`（重排前候选数，默认 20）、`--rerank-batch-size`、`--device`、`--dataset`、`--out`。
 
 ## 指标口径
 
@@ -135,6 +150,31 @@ conda run -n multi-turn-task-agent python -m eval.runner \
 | 阈值 + top1≥0.60 | 0.941 | 0.750 | 0.905 |
 
 **低分底线在这份语料上没有收益**：漏出去的 2 条超纲问题 top1 为 0.635 / 0.659，而漏召的可回答问题 top1 高达 0.698，两个区间重叠——分数分不清「像不像」和「能不能答」。因此 `ABSTAIN_MIN_SCORE` 默认留空（关闭），能力保留以便换语料或换模型后复验；判定逻辑 `should_abstain()` 由生产与评测共用。
+
+### 重排实验（`reports/ollama-rerank.md`、`reports/hybrid-rerank.md`、`reports/rerank-comparison.md`）
+
+用 `Qwen3-Reranker-0.6B` 对召回候选做 query-document 联合打分，验证它能否解决
+「COSINE 分数区间重叠、拒答判据失效」的问题：
+
+| 配置 | 阈值 | Recall@5 | MRR@5 | nDCG@5 | 超纲被拒答 | 拒答准确率 | 有效召回@5 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 单路向量 | 0.50 | 0.882 | 0.809 | 0.822 | 0.750 | **0.952** | 0.882 |
+| 单路向量 + rerank | 0.30 | **0.926** | **0.877** | **0.882** | **0.875** | **0.952** | **0.899** |
+| 混合 RRF + rerank | 0.30 | 0.926 | 0.877 | 0.882 | 0.875 | **0.952** | 0.899 |
+
+结论：
+
+- **排序收益确定**：同为不过滤（阈值 0）时 MRR 0.819 → 0.887、nDCG 0.837 → 0.891。
+- **拒答只算边际改善**：同拒答准确率下多拒 0.125 的超纲问题，有效召回 +0.017，
+  代价是 1 条可回答问题被误拒。0.6B 模型对「部分相关」给连续中等分，8 条超纲
+  问题仍有 1 条漏网。
+- **RRF 的多样性收益被吸收**：重排后 hybrid 与单路结果几乎重合，说明两路召回的
+  差异在联合打分面前不重要。
+- **成本**：20 候选单次重排 265 ms（4060 laptop，bf16），模型 1.2 GB，额外依赖
+  torch + transformers。
+
+因此重排**只作为评测实验保留，生产组合根未引用**，与 `HybridVectorStore` 的处置
+一致。推进前置条件：语料扩到千级、候选池扩到 50+ 后复验收益与延迟。
 
 ## 扩展数据集
 

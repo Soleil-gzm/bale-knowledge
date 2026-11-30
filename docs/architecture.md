@@ -279,7 +279,7 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 
 1. **持久化生命周期**：KnowledgeBase、Document、Chunk、Ingest 状态进入 SQL；原文进入 ObjectStore。
 2. **异步入库**：数据库任务表、Worker 租约、幂等键、Checkpoint、重试和版本化重建。
-3. **混合检索**：BM25 与向量候选、RRF、可选 Rerank；评测侧已有词法 + 向量 RRF 对照实验（`eval/`），生产上移的前置条件是扩充语料与标注、为 RRF 分数单独定义阈值口径。
+3. **混合检索**：BM25 与向量候选、RRF、可选 Rerank；评测侧已有词法 + 向量 RRF 与 `Qwen3-Reranker-0.6B` 交叉编码器两组对照实验（`eval/`），重排的排序收益已验证（MRR +0.068）但拒答只算边际改善，生产上移的前置条件是扩充语料与候选池、为各路分数单独定义阈值口径。
 4. **检索安全**：Metadata ACL 与 Namespace 隔离、权限先于生成（Service 层已支持等值 `filters`，此处指授权级过滤）。
 5. **证据回答**：TokenBudget、邻近上下文、标准化 Citation、证据不足拒答和成本追踪。
 6. **服务与部署**：在契约稳定后评估 FastAPI、独立 Worker、容器化和Compose。
