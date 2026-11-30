@@ -1,6 +1,6 @@
 {
   "namespace": "eval-fixtures",
-  "_comment": "Synthetic fixture corpus for retrieval regression testing. Not business data.",
+  "_comment": "Synthetic fixture corpus for retrieval regression testing. Not business data. Questions are worded independently from the corpus to avoid evaluation leakage.",
   "corpus": [
     {
       "chunk_id": "adr-007-c1",
@@ -85,103 +85,348 @@
       "document_id": "doc-deploy",
       "source": "deploy.md",
       "content": "回滚方案：保留上一版本的 Milvus 镜像标签和集合快照。回滚前停止写入流量，确认集合快照可加载，再切换应用连接地址。"
+    },
+    {
+      "chunk_id": "prd-kb-c1",
+      "document_id": "doc-prd-kb",
+      "source": "prd-012.md",
+      "content": "PRD-012 的目标用户是内部研发与运维团队。核心场景是查 ADR、runbook、API 手册这类文档态知识，而不是代码结构；代码检索由 IDE 与代码索引承担。首版只支持单租户，权限沿用内网访问控制。"
+    },
+    {
+      "chunk_id": "prd-kb-c2",
+      "document_id": "doc-prd-kb",
+      "source": "prd-012.md",
+      "content": "PRD-012 明确首版不做的事：不做多模态（图片、扫描件识别）、不做跨语言检索、不做文档在线编辑。理由是这些能力会显著拉长交付周期，且不影响「问答是否可用」这一核心验证。"
+    },
+    {
+      "chunk_id": "prd-kb-c3",
+      "document_id": "doc-prd-kb",
+      "source": "prd-012.md",
+      "content": "PRD-012 的验收标准：给定 40 条标注问题，Recall@5 不低于 0.85，超纲问题拒答准确率不低于 0.80，单次问答端到端延迟 P95 不超过 12 秒。"
+    },
+    {
+      "chunk_id": "prd-kb-c4",
+      "document_id": "doc-prd-kb",
+      "source": "prd-012.md",
+      "content": "PRD-012 的非功能要求：入库为同步流程，单文件上限 20 MiB；检索接口不调用大模型，保证可被工具与前端复用；所有答案都必须能追溯到具体文档块。"
+    },
+    {
+      "chunk_id": "adr-008-c1",
+      "document_id": "doc-adr-008",
+      "source": "adr-008.md",
+      "content": "ADR-008 决策：首版采用 500 字符、50 字符重叠的递归字符切分，分隔符优先段落和换行，其次中文句读。理由是实现简单、无需文档结构解析，对小规模知识库足够。"
+    },
+    {
+      "chunk_id": "adr-008-c2",
+      "document_id": "doc-adr-008",
+      "source": "adr-008.md",
+      "content": "ADR-008 的已知代价：按字符切分可能把一个小节拆到两个块里，导致引用只能定位到「块」而不是「章节」。后续如果引用精度成为瓶颈，再评估按标题层级切分。"
+    },
+    {
+      "chunk_id": "adr-008-c3",
+      "document_id": "doc-adr-008",
+      "source": "adr-008.md",
+      "content": "ADR-008 未采用语义切分的原因：语义切分需要额外 embedding 调用与阈值调参，收益在小语料上不可测量，反而增加入库时间和不可解释性。"
+    },
+    {
+      "chunk_id": "api-search-c1",
+      "document_id": "doc-api-search",
+      "source": "api-search.md",
+      "content": "POST /api/vector/search 执行纯检索。请求字段：query 必填，collection_name 必填，k 可选默认 5，取值 1 到 20；k 不是整数或超出范围返回 400。"
+    },
+    {
+      "chunk_id": "api-search-c2",
+      "document_id": "doc-api-search",
+      "source": "api-search.md",
+      "content": "检索响应的 results 每项包含 content、metadata、score，以及拍平后的 source、chunk_id、document_id、page。page 只有 PDF 等带页码的文档才有值。"
+    },
+    {
+      "chunk_id": "api-search-c3",
+      "document_id": "doc-api-search",
+      "source": "api-search.md",
+      "content": "检索失败返回 HTTP 500 与 success:false；服务未初始化或缺少参数返回 400。接口不会退化成返回空列表来掩盖错误。"
+    },
+    {
+      "chunk_id": "api-query-c1",
+      "document_id": "doc-api-query",
+      "source": "api-query.md",
+      "content": "POST /api/vector/query 先检索再生成。请求字段：question 必填，collection_name 必填，k 可选默认 5。响应包含 answer、question_type 和 sources。"
+    },
+    {
+      "chunk_id": "api-query-c2",
+      "document_id": "doc-api-query",
+      "source": "api-query.md",
+      "content": "问答失败返回 HTTP 500、success:false 与 error 类别码：retrieval_failed 表示检索异常，generation_failed 表示模型调用失败，internal_error 表示未预期异常。message 经过脱敏，不含堆栈与密钥。"
+    },
+    {
+      "chunk_id": "api-query-c3",
+      "document_id": "doc-api-query",
+      "source": "api-query.md",
+      "content": "question_type 目前是措辞启发式分类，取值为事实定义查询、精确编号查询、对比查询、操作流程查询、通用查询。它只用于展示与后续策略扩展，当前不改变检索参数。"
+    },
+    {
+      "chunk_id": "runbook-ollama-c1",
+      "document_id": "doc-runbook-ollama",
+      "source": "runbook-ollama.md",
+      "content": "症状：启动报「本地 ollama Embedding 不可用」。先执行 ollama list 确认服务在跑、模型存在；默认模型是 qwen3-embedding:0.6b，输出 1024 维向量。"
+    },
+    {
+      "chunk_id": "runbook-ollama-c2",
+      "document_id": "doc-runbook-ollama",
+      "source": "runbook-ollama.md",
+      "content": "如果 ollama 服务正常但连接失败，检查 OLLAMA_BASE_URL 是否为 http://127.0.0.1:11434，以及防火墙是否拦截本地端口。不要改回外网模型绕过，项目已移除 HuggingFace 回退路径。"
+    },
+    {
+      "chunk_id": "runbook-ollama-c3",
+      "document_id": "doc-runbook-ollama",
+      "source": "runbook-ollama.md",
+      "content": "更换 embedding 模型会改变向量维度。已有集合必须重建，否则写入会因维度不匹配失败；不要在同一个集合里混用不同模型的向量。"
+    },
+    {
+      "chunk_id": "runbook-upload-c1",
+      "document_id": "doc-runbook-upload",
+      "source": "runbook-upload.md",
+      "content": "症状：上传成功但检索不到内容。依次确认 collection_name 与上传时一致、文档是否产生非空文本块、相似度阈值是否把结果过滤掉。阈值默认 0.5，可用 SIMILARITY_THRESHOLD 调整。"
+    },
+    {
+      "chunk_id": "runbook-upload-c2",
+      "document_id": "doc-runbook-upload",
+      "source": "runbook-upload.md",
+      "content": "上传返回 400 的常见原因是 multipart 字段名不是 file，或扩展名不在白名单。白名单为 txt、pdf、csv、docx、doc、xlsx、xls；markdown 需要先转成 txt 再上传。"
+    },
+    {
+      "chunk_id": "runbook-upload-c3",
+      "document_id": "doc-runbook-upload",
+      "source": "runbook-upload.md",
+      "content": "上传返回 413 表示请求体超过 20 MiB，需要压缩或拆分。入库目前同步执行，大文件会占用请求线程，不要并发上传多个大文件。"
+    },
+    {
+      "chunk_id": "ops-metrics-c1",
+      "document_id": "doc-ops-metrics",
+      "source": "ops-metrics.md",
+      "content": "检索可观测指标包括检索耗时 P50 和 P95、命中数量分布、被阈值过滤的比例，以及按集合统计的空结果率。空结果率异常升高通常意味着阈值过高或入库失败。"
+    },
+    {
+      "chunk_id": "ops-metrics-c2",
+      "document_id": "doc-ops-metrics",
+      "source": "ops-metrics.md",
+      "content": "问答可观测指标包括生成耗时、拒答率，以及 sources 数量分布。拒答率突然下降往往说明检索放过了低分噪声，需要回看阈值配置。"
+    },
+    {
+      "chunk_id": "ops-metrics-c3",
+      "document_id": "doc-ops-metrics",
+      "source": "ops-metrics.md",
+      "content": "日志规范：业务日志写 stdout，MCP server 的日志写 stderr，避免污染 stdio 的 JSON-RPC 协议通道。错误日志只记录异常类别与堆栈，不记录密钥与完整请求体。"
+    },
+    {
+      "chunk_id": "security-baseline-c1",
+      "document_id": "doc-security",
+      "source": "security-baseline.md",
+      "content": "数据分级：公开文档、内部文档、受限文档三级。当前实现只做集合级隔离，没有字段级或文档级权限，受限文档不应入库到共享集合。"
+    },
+    {
+      "chunk_id": "security-baseline-c2",
+      "document_id": "doc-security",
+      "source": "security-baseline.md",
+      "content": "接口当前没有认证与限流，CORS 对所有来源开放，只允许在本机或可信内网使用。任何公网暴露前必须先补齐认证与限流。"
+    },
+    {
+      "chunk_id": "security-baseline-c3",
+      "document_id": "doc-security",
+      "source": "security-baseline.md",
+      "content": "密钥管理：DashScope Key 只放在 backend/.env，且该文件不进入版本库。日志与错误响应不得回显 Key、完整 URL 或上游堆栈。"
+    },
+    {
+      "chunk_id": "eval-guide-c1",
+      "document_id": "doc-eval-guide",
+      "source": "eval-guide.md",
+      "content": "评测口径：相关性以 chunk_id 精确匹配判定，score 只用于阈值过滤，不参与相关性判定。召回与排序指标只统计可回答问题。"
+    },
+    {
+      "chunk_id": "eval-guide-c2",
+      "document_id": "doc-eval-guide",
+      "source": "eval-guide.md",
+      "content": "拒答准确率等于「可回答问题有命中的数量」加「超纲问题被拒答的数量」再除以总用例数。它同时惩罚该答没答和不该答却答。"
+    },
+    {
+      "chunk_id": "eval-guide-c3",
+      "document_id": "doc-eval-guide",
+      "source": "eval-guide.md",
+      "content": "阈值必须绑定后端分数分布：TF-IDF 余弦、Milvus COSINE、RRF 排名分的量纲不同，同一个数值在不同后端含义不同，不能横向比较。"
+    },
+    {
+      "chunk_id": "onboarding-c1",
+      "document_id": "doc-onboarding",
+      "source": "onboarding.md",
+      "content": "本地环境：Python 3.11、Node 20 以上、可选 Docker。后端依赖用 pip 安装 requirements-dev.txt；前端在 frontend 目录执行 npm ci。"
+    },
+    {
+      "chunk_id": "onboarding-c2",
+      "document_id": "doc-onboarding",
+      "source": "onboarding.md",
+      "content": "启动顺序：先起 ollama 并确认模型已拉取，再起 Flask 后端，最后起前端。只想本地演示时可以不用 Docker，把 MILVUS_DB_PATH 指向本地 milvus-lite 文件即可。"
+    },
+    {
+      "chunk_id": "onboarding-c3",
+      "document_id": "doc-onboarding",
+      "source": "onboarding.md",
+      "content": "提交规范：小步提交，使用 Conventional Commits，格式为 type(scope): 小写祈使句；不要提交密钥、临时上传文件与构建产物。"
+    },
+    {
+      "chunk_id": "changelog-c1",
+      "document_id": "doc-changelog",
+      "source": "changelog.md",
+      "content": "v0.3 变更：Embedding 默认改为本地 ollama，移除 HuggingFace 静默回退；新增 golden set 评测框架与两份基线报告。"
+    },
+    {
+      "chunk_id": "changelog-c2",
+      "document_id": "doc-changelog",
+      "source": "changelog.md",
+      "content": "v0.4 变更：新增只读 MCP server 与 harness 内置检索工具；/query 失败改为显式错误码；新增 SIMILARITY_THRESHOLD 与 k 的范围校验。"
+    },
+    {
+      "chunk_id": "faq-c1",
+      "document_id": "doc-faq",
+      "source": "faq.md",
+      "content": "问：为什么检索分数普遍偏低？答：COSINE 相似度在短查询与长文档之间天然偏低，0.5 的阈值是按当前 embedding 模型校准的经验值，换模型需要重新校准。"
+    },
+    {
+      "chunk_id": "faq-c2",
+      "document_id": "doc-faq",
+      "source": "faq.md",
+      "content": "问：可以同时用词法检索和向量检索吗？答：评测侧已实现 RRF 融合实验，但生产链路仍是单路向量；实验显示融合提升阈值稳健性，未提升拒答准确率，因此暂未上移。"
     }
   ],
   "cases": [
     {
       "id": "f001",
       "query": "所有 /api/vector 端点如何鉴权？缺少密钥会怎样？",
-      "relevant_chunk_ids": ["api-auth-c1"],
+      "relevant_chunk_ids": [
+        "api-auth-c1"
+      ],
       "category": "factual"
     },
     {
       "id": "f002",
       "query": "检索服务和生成服务为什么要解耦？",
-      "relevant_chunk_ids": ["adr-007-c1"],
+      "relevant_chunk_ids": [
+        "adr-007-c1"
+      ],
       "category": "factual"
     },
     {
       "id": "f003",
       "query": "chunk_id 的格式是什么？",
-      "relevant_chunk_ids": ["dd-c1"],
+      "relevant_chunk_ids": [
+        "dd-c1"
+      ],
       "category": "factual"
     },
     {
       "id": "f004",
       "query": "Milvus 的 gRPC 端口是多少？",
-      "relevant_chunk_ids": ["deploy-c1"],
+      "relevant_chunk_ids": [
+        "deploy-c1"
+      ],
       "category": "factual"
     },
     {
       "id": "f005",
       "query": "超过限流阈值返回什么状态码？",
-      "relevant_chunk_ids": ["api-auth-c2"],
+      "relevant_chunk_ids": [
+        "api-auth-c2"
+      ],
       "category": "factual"
     },
     {
       "id": "f006",
       "query": "score 字段代表什么含义？",
-      "relevant_chunk_ids": ["dd-c2"],
+      "relevant_chunk_ids": [
+        "dd-c2"
+      ],
       "category": "factual"
     },
     {
       "id": "i001",
       "query": "ERR_OOM_KILL_001 错误码怎么处理？",
-      "relevant_chunk_ids": ["runbook-oom-c1"],
+      "relevant_chunk_ids": [
+        "runbook-oom-c1"
+      ],
       "category": "identifier"
     },
     {
       "id": "i002",
       "query": "ADR-007 的决策内容是什么？",
-      "relevant_chunk_ids": ["adr-007-c1"],
+      "relevant_chunk_ids": [
+        "adr-007-c1"
+      ],
       "category": "identifier"
     },
     {
       "id": "i003",
       "query": "type(scope): 小写祈使句这种提交格式在哪个规范里？",
-      "relevant_chunk_ids": ["style-c1"],
+      "relevant_chunk_ids": [
+        "style-c1"
+      ],
       "category": "identifier"
     },
     {
       "id": "c001",
       "query": "检索服务和生成服务的职责与评测方式有什么区别？",
-      "relevant_chunk_ids": ["adr-007-c1", "adr-007-c2"],
+      "relevant_chunk_ids": [
+        "adr-007-c1",
+        "adr-007-c2"
+      ],
       "category": "comparison"
     },
     {
       "id": "c002",
       "query": "ERR_OOM_KILL_001 的应急处置和内存水位告警怎么配合？",
-      "relevant_chunk_ids": ["runbook-oom-c1", "runbook-oom-c2"],
+      "relevant_chunk_ids": [
+        "runbook-oom-c1",
+        "runbook-oom-c2"
+      ],
       "category": "comparison"
     },
     {
       "id": "c003",
       "query": "chunk_id 和 score 分别表示什么？",
-      "relevant_chunk_ids": ["dd-c1", "dd-c2"],
+      "relevant_chunk_ids": [
+        "dd-c1",
+        "dd-c2"
+      ],
       "category": "comparison"
     },
     {
       "id": "p001",
       "query": "向量召回的相似度过低会被丢弃吗？",
-      "relevant_chunk_ids": ["dd-c2"],
+      "relevant_chunk_ids": [
+        "dd-c2"
+      ],
       "category": "paraphrase"
     },
     {
       "id": "p002",
       "query": "密钥应该放在哪里配置？",
-      "relevant_chunk_ids": ["api-auth-c1"],
+      "relevant_chunk_ids": [
+        "api-auth-c1"
+      ],
       "category": "paraphrase"
     },
     {
       "id": "p003",
       "query": "文档块的唯一标识是怎么生成的？",
-      "relevant_chunk_ids": ["dd-c1"],
+      "relevant_chunk_ids": [
+        "dd-c1"
+      ],
       "category": "paraphrase"
     },
     {
       "id": "p004",
       "query": "查询节点内存不够时能直接删集合吗？",
-      "relevant_chunk_ids": ["runbook-oom-c2"],
+      "relevant_chunk_ids": [
+        "runbook-oom-c2"
+      ],
       "category": "paraphrase"
     },
     {
@@ -205,6 +450,178 @@
     {
       "id": "u004",
       "query": "2027 年的季度目标是什么？",
+      "relevant_chunk_ids": [],
+      "category": "unanswerable"
+    },
+    {
+      "id": "f007",
+      "query": "首版知识库支持哪些文件类型？",
+      "relevant_chunk_ids": [
+        "runbook-upload-c2"
+      ],
+      "category": "factual"
+    },
+    {
+      "id": "f008",
+      "query": "单次问答的延迟验收标准是多少？",
+      "relevant_chunk_ids": [
+        "prd-kb-c3"
+      ],
+      "category": "factual"
+    },
+    {
+      "id": "f009",
+      "query": "默认 embedding 模型输出多少维向量？",
+      "relevant_chunk_ids": [
+        "runbook-ollama-c1"
+      ],
+      "category": "factual"
+    },
+    {
+      "id": "f010",
+      "query": "MCP server 的日志为什么要写 stderr？",
+      "relevant_chunk_ids": [
+        "ops-metrics-c3"
+      ],
+      "category": "factual"
+    },
+    {
+      "id": "f011",
+      "query": "接口暴露到公网前必须先补什么？",
+      "relevant_chunk_ids": [
+        "security-baseline-c2"
+      ],
+      "category": "factual"
+    },
+    {
+      "id": "f012",
+      "query": "拒答准确率是怎么计算的？",
+      "relevant_chunk_ids": [
+        "eval-guide-c2"
+      ],
+      "category": "factual"
+    },
+    {
+      "id": "i004",
+      "query": "ADR-008 用的切分参数是多少？",
+      "relevant_chunk_ids": [
+        "adr-008-c1"
+      ],
+      "category": "identifier"
+    },
+    {
+      "id": "i005",
+      "query": "PRD-012 的验收指标有哪些？",
+      "relevant_chunk_ids": [
+        "prd-kb-c3"
+      ],
+      "category": "identifier"
+    },
+    {
+      "id": "i006",
+      "query": "v0.3 版本改了什么？",
+      "relevant_chunk_ids": [
+        "changelog-c1"
+      ],
+      "category": "identifier"
+    },
+    {
+      "id": "i007",
+      "query": "retrieval_failed 表示什么？",
+      "relevant_chunk_ids": [
+        "api-query-c2"
+      ],
+      "category": "identifier"
+    },
+    {
+      "id": "c004",
+      "query": "字符切分和语义切分的取舍是什么？",
+      "relevant_chunk_ids": [
+        "adr-008-c1",
+        "adr-008-c3"
+      ],
+      "category": "comparison"
+    },
+    {
+      "id": "c005",
+      "query": "检索侧和问答侧分别该盯哪些指标？",
+      "relevant_chunk_ids": [
+        "ops-metrics-c1",
+        "ops-metrics-c2"
+      ],
+      "category": "comparison"
+    },
+    {
+      "id": "c006",
+      "query": "数据分级和接口权限各自实现到什么程度？",
+      "relevant_chunk_ids": [
+        "security-baseline-c1",
+        "security-baseline-c2"
+      ],
+      "category": "comparison"
+    },
+    {
+      "id": "c007",
+      "query": "相似度阈值和 k 分别约束什么？",
+      "relevant_chunk_ids": [
+        "api-search-c1",
+        "runbook-upload-c1"
+      ],
+      "category": "comparison"
+    },
+    {
+      "id": "p005",
+      "query": "换掉向量模型以后旧库还能直接用吗？",
+      "relevant_chunk_ids": [
+        "runbook-ollama-c3"
+      ],
+      "category": "paraphrase"
+    },
+    {
+      "id": "p006",
+      "query": "传大文件为什么会失败？",
+      "relevant_chunk_ids": [
+        "runbook-upload-c3"
+      ],
+      "category": "paraphrase"
+    },
+    {
+      "id": "p007",
+      "query": "只在自己电脑上演示，必须装 Docker 吗？",
+      "relevant_chunk_ids": [
+        "onboarding-c2"
+      ],
+      "category": "paraphrase"
+    },
+    {
+      "id": "p008",
+      "query": "回答能查到具体是哪份文档的哪一块吗？",
+      "relevant_chunk_ids": [
+        "prd-kb-c4"
+      ],
+      "category": "paraphrase"
+    },
+    {
+      "id": "u005",
+      "query": "知识库集群一共有几个查询节点？",
+      "relevant_chunk_ids": [],
+      "category": "unanswerable"
+    },
+    {
+      "id": "u006",
+      "query": "知识库的月度调用量预算是多少？",
+      "relevant_chunk_ids": [],
+      "category": "unanswerable"
+    },
+    {
+      "id": "u007",
+      "query": "Milvus 使用的对象存储桶名是什么？",
+      "relevant_chunk_ids": [],
+      "category": "unanswerable"
+    },
+    {
+      "id": "u008",
+      "query": "团队的 on-call 轮值表在哪里？",
       "relevant_chunk_ids": [],
       "category": "unanswerable"
     }

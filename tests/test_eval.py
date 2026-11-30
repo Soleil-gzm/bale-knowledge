@@ -81,9 +81,12 @@ def test_dataset_rejects_dangling_references(tmp_path):
 
 def test_dataset_loads_fixture_well_formed():
     golden = load_golden_set("eval/fixtures/golden_set.json")
-    assert len(golden.chunks) == 14
-    assert len(golden.cases) == 20
-    assert sum(case.is_unanswerable for case in golden.cases) == 4
+    assert len(golden.chunks) == 49
+    assert len(golden.cases) == 42
+    assert sum(case.is_unanswerable for case in golden.cases) == 8
+    # 五类问题都要有足够样本，避免单类指标由 1-2 条用例决定。
+    categories = {case.category for case in golden.cases}
+    assert categories == {"factual", "identifier", "comparison", "paraphrase", "unanswerable"}
 
 
 def test_evaluate_reuses_production_threshold_filter():
