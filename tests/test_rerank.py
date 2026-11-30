@@ -141,3 +141,13 @@ def test_add_and_clear_reset_cache():
     store.search("问题", namespace="ns", top_k=3)
 
     assert len(reranker.calls) == 2
+
+
+def test_model_path_must_be_a_local_directory(tmp_path):
+    """传 repo id 或拼错的路径时立刻报错，而不是让 transformers 去联网。"""
+    from backend.adapters.qwen_reranker import QwenReranker
+
+    with pytest.raises(FileNotFoundError, match="绝对路径"):
+        QwenReranker(str(tmp_path / "not-downloaded"))
+    with pytest.raises(FileNotFoundError, match="绝对路径"):
+        QwenReranker("Qwen/Qwen3-Reranker-0.6B")

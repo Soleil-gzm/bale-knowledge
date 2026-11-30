@@ -60,8 +60,24 @@ conda run -n multi-turn-task-agent python -m eval.runner \
 
 重排需要 `torch`、`transformers` 与本地 `Qwen3-Reranker-0.6B` 权重（约 1.2 GB），
 依赖清单见根目录 `requirements-rerank.txt`（**不进** `requirements.txt`，默认路径
-不会拉 2.5 GB 的 torch）。**不传 `--rerank-model` 时完全不加载**，评测框架的默认
-依赖不变。ollama 没有 rerank 端点，也没有官方 reranker 模型，因此重排只能走
+不会拉 2.5 GB 的 torch）。**不传 `--rerank-model`、也没有设置 `RERANK_MODEL_PATH`
+时完全不加载**，评测框架的默认依赖不变。
+
+模型放在项目外（如 `E:/models/...`）时直接传**绝对路径**即可：`from_pretrained`
+看到目录存在就按本地加载，不会联网，也不需要软链接或拷贝进仓库。想省掉每次都写
+长路径，可以把路径写进环境变量（评测 CLI 只读进程环境，**不加载 `.env`**，
+写在 `backend/.env` 里对评测无效）：
+
+```bash
+export RERANK_MODEL_PATH=E:/models/Qwen3-Reranker-0.6B   # 只写这一处
+# 之后省略 --rerank-model，runner 自动读这个变量
+python -m eval.runner --backend ollama --out eval/reports/ollama-rerank.md ...
+```
+
+`--rerank-model` 优先于环境变量；两者都没有则保持关闭。传错路径（或直接传
+repo id）会立即报 `FileNotFoundError`，不会退化成联网下载。
+
+ollama 没有 rerank 端点，也没有官方 reranker 模型，因此重排只能走
 transformers，与 embedding 走 ollama 不冲突。`--device cuda` 可显式指定显卡，默认
 自动探测。
 
@@ -71,7 +87,7 @@ transformers，与 embedding 走 ollama 不冲突。`--device cuda` 可显式指
 
 项目原始地基来自教程，默认走 DashScope（需 API Key）并在失败时回退到 HuggingFace Embeddings（需从 `huggingface.co` 下载模型）。国内网络下这两条路径都不可靠。`ollama` 后端走本地服务与已拉取的模型（默认 `qwen3-embedding:0.6b`，1024 维），全程无外部网络、无 torch 依赖，默认评测路径不需要额外安装（只有重排实验例外）。若需容器化，ollama 服务按现有 harness 的 Docker 方式部署。
 
-常用参数：`--backend`（`lexical` / `ollama` / `milvus` / `hybrid`）、`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`、`--policy-threshold`（策略对比所用固定阈值，默认 0.5）、`--abstain-floors`（低分底线候选，留空则不输出策略对比）、`--rerank-model`（提供则启用重排）、`--recall-k`（重排前候选数，默认 20）、`--rerank-batch-size`、`--device`、`--dataset`、`--out`。
+常用参数：`--backend`（`lexical` / `ollama` / `milvus` / `hybrid`）、`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`、`--policy-threshold`（策略对比所用固定阈值，默认 0.5）、`--abstain-floors`（低分底线候选，留空则不输出策略对比）、`--rerank-model`（提供则启用重排，未传时读 `RERANK_MODEL_PATH`）、`--recall-k`（重排前候选数，默认 20）、`--rerank-batch-size`、`--device`、`--dataset`、`--out`。
 
 ## 指标口径
 

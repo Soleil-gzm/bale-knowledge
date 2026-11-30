@@ -13,6 +13,7 @@ ollama 目前只有 embedding 接口，没有 rerank 端点，也没有官方 re
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Sequence
 
 DEFAULT_INSTRUCTION = "Given a web search query, retrieve relevant passages that answer the query"
@@ -34,6 +35,15 @@ class QwenReranker:
         max_length: int = 1024,
         instruction: str = DEFAULT_INSTRUCTION,
     ) -> None:
+        # 先校验路径，再 import torch：路径写错时给出明确提示，而不是让
+        # transformers 把字符串当成 HuggingFace repo id 去联网。
+        directory = Path(model_path)
+        if not directory.is_dir():
+            raise FileNotFoundError(
+                f"重排模型目录不存在：{model_path}。请传本地权重目录的绝对路径"
+                "（例如 E:/models/Qwen3-Reranker-0.6B），不要传 repo id。"
+            )
+
         import torch
         from transformers import AutoModelForCausalLM, AutoTokenizer
         from transformers.utils import logging as hf_logging

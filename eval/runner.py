@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Protocol
@@ -286,8 +287,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--db-path", default="eval/.milvus-db/eval.db")
     parser.add_argument(
         "--rerank-model",
-        default=None,
-        help="Qwen3-Reranker 本地目录；提供则对候选做交叉编码器重排",
+        default=os.environ.get("RERANK_MODEL_PATH") or None,
+        help=(
+            "Qwen3-Reranker 本地目录（绝对路径）；提供则对候选做交叉编码器重排。"
+            "未传时读 RERANK_MODEL_PATH，两者都为空则关闭重排"
+        ),
     )
     parser.add_argument(
         "--recall-k", type=int, default=20, help="重排前的召回候选数"
