@@ -12,6 +12,7 @@ from flask import Blueprint, jsonify, request
 from werkzeug.utils import secure_filename
 
 from .domain.errors import KnowledgeError
+from .services.retrieval import DEFAULT_TOP_K, validate_top_k
 
 if TYPE_CHECKING:
     from .composition import ServiceContainer
@@ -112,9 +113,20 @@ def upload_file():
             'message': f'文件上传并处理成功: {filename}',
             'database_info': db_info
         })
+    except KnowledgeError as exc:
+        logger.error("文件入库失败 [%s]: %r", exc.code, exc.cause)
+        return jsonify({
+            'success': False,
+            'error': exc.code,
+            'message': str(exc),
+        }), 500
     except Exception:
         logger.exception("文件上传API错误")
-        return jsonify({'success': False, 'message': '文件处理失败'}), 500
+        return jsonify({
+            'success': False,
+            'error': KnowledgeError.code,
+            'message': KnowledgeError.public_message,
+        }), 500
 
 
 @vector_bp.route('/query', methods=['POST'])
@@ -136,7 +148,10 @@ def query_documents():
 
     question = data['question']
     collection_name = data['collection_name']
-    k = data.get('k', 5)  # 返回结果数量
+    try:
+        k = validate_top_k(data.get('k', DEFAULT_TOP_K))
+    except ValueError as exc:
+        return jsonify({'success': False, 'message': str(exc)}), 400
 
     try:
         result = services.generation.answer(
@@ -191,7 +206,10 @@ def search_similar():
 
         query = data['query']
         collection_name = data['collection_name']
-        k = data.get('k', 5)
+        try:
+            k = validate_top_k(data.get('k', DEFAULT_TOP_K))
+        except ValueError as exc:
+            return jsonify({'success': False, 'message': str(exc)}), 400
 
         # 执行相似性搜索
         results = services.retrieval.search_sync(
