@@ -12,6 +12,24 @@ logger = logging.getLogger(__name__)
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
+MIN_TOP_K = 1
+MAX_TOP_K = 20
+DEFAULT_TOP_K = 5
+DEFAULT_MAX_RESULTS = 20
+DEFAULT_SIMILARITY_THRESHOLD = 0.5
+
+
+def validate_top_k(value: Any) -> int:
+    """校验外部传入的 ``top_k``；非法值抛 ``ValueError``。
+
+    布尔值不算整数，避免 ``True`` 被当作 ``k=1`` 静默放行。
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError("k 必须是整数")
+    if not MIN_TOP_K <= value <= MAX_TOP_K:
+        raise ValueError(f"k 必须在 {MIN_TOP_K} 到 {MAX_TOP_K} 之间")
+    return value
+
 
 def filters_to_expression(filters: dict[str, Any] | None) -> str | None:
     """把等值 filters 翻译为 Milvus 表达式；字段与值做白名单和转义。
@@ -43,8 +61,8 @@ class RetrievalService:
     def __init__(
         self,
         store: VectorStore,
-        similarity_threshold: float = 0.5,
-        max_results: int = 10,
+        similarity_threshold: float = DEFAULT_SIMILARITY_THRESHOLD,
+        max_results: int = DEFAULT_MAX_RESULTS,
     ):
         self.store = store
         self.similarity_threshold = similarity_threshold
@@ -78,6 +96,7 @@ class RetrievalService:
                 filter_expression=expression,
             )
             hits = [hit for hit in results if hit.score >= self.similarity_threshold]
+            hits = hits[: self.max_results]
             logger.info(
                 "在命名空间 '%s' 中检索查询: '%s', 返回 %d 个结果",
                 namespace,

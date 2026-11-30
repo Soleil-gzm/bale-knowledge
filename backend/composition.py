@@ -1,5 +1,7 @@
 """具体外部依赖与应用服务的唯一组装点。"""
 
+import logging
+import os
 from dataclasses import dataclass
 
 from .adapters.legacy_documents import LegacyDocumentProcessor
@@ -7,9 +9,31 @@ from .adapters.openai_generator import OpenAICompatibleGenerator
 from .services.collections import CollectionService
 from .services.generation import GenerationService
 from .services.ingestion import IngestionService
-from .services.retrieval import RetrievalService
+from .services.retrieval import (
+    DEFAULT_MAX_RESULTS,
+    DEFAULT_SIMILARITY_THRESHOLD,
+    RetrievalService,
+)
 from .stores.vector import MilvusVectorStore
 from .vector_db_manager import VectorDatabaseManager
+
+logger = logging.getLogger(__name__)
+
+
+def similarity_threshold_from_env() -> float:
+    """读取相似度阈值；非法值回退默认值，避免启动即崩或静默全过滤。"""
+    raw = os.getenv("SIMILARITY_THRESHOLD")
+    if raw is None or not raw.strip():
+        return DEFAULT_SIMILARITY_THRESHOLD
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("SIMILARITY_THRESHOLD=%r 不是数值，回退 %.2f", raw, DEFAULT_SIMILARITY_THRESHOLD)
+        return DEFAULT_SIMILARITY_THRESHOLD
+    if not 0.0 <= value <= 1.0:
+        logger.warning("SIMILARITY_THRESHOLD=%r 超出 [0,1]，回退 %.2f", raw, DEFAULT_SIMILARITY_THRESHOLD)
+        return DEFAULT_SIMILARITY_THRESHOLD
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,7 +58,11 @@ def create_services(
     )
     processor = LegacyDocumentProcessor(manager)
     store = MilvusVectorStore(manager)
-    retrieval = RetrievalService(store)
+    retrieval = RetrievalService(
+        store,
+        similarity_threshold=similarity_threshold_from_env(),
+        max_results=DEFAULT_MAX_RESULTS,
+    )
     return ServiceContainer(
         ingestion=IngestionService(processor, store),
         retrieval=retrieval,
