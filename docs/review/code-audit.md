@@ -9,7 +9,7 @@
 - 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
   ```
   conda run -n multi-turn-task-agent python -m pytest -q
-  # 158 passed, 1 skipped（1 条 langchain-community 停用警告）
+  # 189 passed, 1 skipped（1 条 langchain-community 停用警告）
   ```
   `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
 - 范围约定：本项目定位为功能闭环、可展示的原型；认证、多租户、ACL、异步 Worker、对象存储、容器化与 CI 等生产化能力暂缓，因此 P2-1 / P2-5 / P2-8 不做。
@@ -36,7 +36,7 @@
 | 维度 | 完成度 | 依据 |
 |---|---|---|
 | 工程结构 | 约 70% | 领域/服务/适配器/存储分层、`Protocol` 端口、组合根注入、契约测试、Fake、兼容门面、技术文档 |
-| RAG 能力 | 约 45% | 单路向量检索 + 可配置阈值（默认 0.5）；评测侧完成混合召回对照实验但未上生产；生成端严格依据资料作答；无 rerank / 查询改写 / 检索层硬拒答 |
+| RAG 能力 | 约 50% | 单路向量检索 + 可配置阈值（默认 0.5）+ 可选低分拒答（默认关闭，实验证明无收益）；评测侧完成混合召回与拒答策略两组对照实验，均未上生产；生成端严格依据资料作答；无 rerank / 查询改写 / 忠实度评测 |
 | 集成能力 | 内置工具 + MCP 双路径已打通 | `Retriever` 契约同时被 harness 内置只读 HTTP 工具与只读 MCP server 消费；两者端到端验证通过 |
 
 **定性**：架构完善的朴素 RAG 原型。功能闭环（上传→切分→Embedding→Milvus→检索→带来源回答）可用，算法仍处于入门阶段，生产化能力（认证、幂等、版本、异步 worker）基本空白。
@@ -96,11 +96,14 @@
 
 **已实现**：Flask Blueprint + Vue 3/Vite；Milvus + pymilvus 向量检索与多集合管理；DashScope / OpenAI 兼容客户端 + Embedding；PDF/DOCX/XLSX 解析 + LangChain 切分；等值 metadata 过滤；块/文档级引用定位；DDD 分层 + Protocol 端口 + 组合根依赖注入；只读 MCP server（`FastMCP`，单一 `search_knowledge` 工具）；pytest 契约测试 + Fake 适配器 + 兼容门面。
 
-**评测基础设施**：已有 golden set 评测框架（`eval/`），含 14 块合成语料、20 条五类标注问题、Recall@k/MRR/nDCG/拒答准确率与阈值扫描。三个后端已产出基线：离线词法 baseline、milvus-lite + 本地 ollama embedding 的真实向量基线，以及词法 + 向量 RRF 的混合召回对照。真实基线显示默认阈值 0.5 在向量检索下合理（Recall@5=0.938，拒答准确率=0.95），与词法 baseline 结论相反，印证阈值需绑定后端分数分布。混合召回在宽阈值区间把 Recall/MRR/nDCG 顶到 1.000，但拒答准确率上限只有 0.900、且受小样本天花板限制，因此**只作为评测结论，未上移生产**（详见 `eval/reports/hybrid-comparison.md`）。
+**评测基础设施**：已有 golden set 评测框架（`eval/`），含 **49 块合成语料、42 条五类标注问题**（factual 12 / identifier 7 / comparison 7 / paraphrase 8 / unanswerable 8），支持 Recall@k/MRR/nDCG/拒答准确率与阈值扫描，并提供拒答策略对比（`eval/policies.py`）。三个后端各有一份基线：离线词法（@0.0 Recall 0.941 / 拒答 0.810）、milvus-lite + 本地 ollama 真实向量（@0.5 Recall 0.882 / 拒答 **0.952**）、词法 + 向量 RRF（@0.50–0.90 Recall **0.956** / 拒答 0.857）。
 
-**Embedding 依赖**：原教程默认 DashScope（需 API Key），失败回退 HuggingFace（需访问 huggingface.co），国内网络下均不可靠。评测与本地开发已提供 ollama 本地模型路径（`qwen3-embedding:0.6b`，1024 维），无外部网络与 torch 依赖。
+两组对照实验的结论：
 
-**未实现（生产侧）**：BM25 + 向量 + RRF 多路召回（评测侧已有对照实验）；Cross-Encoder 级联重排；检索层硬拒答与忠实度评测。生成端提示词已要求严格依据参考资料作答。
+1. **混合召回**：语料扩容到 49 块后天花板消失，融合出现可测召回提升（+0.074）且阈值区间更宽，但拒答准确率下降 0.095 —— 融合放大了「超纲问题也能凑出高分命中」。按「验证有效才上生产」的约定未上移（`eval/reports/hybrid-comparison.md`）。
+2. **低分拒答**：固定阈值 0.50，比较「不拒答 / 仅阈值 / 阈值+top1 底线」。加底线只降低有效召回、不改善拒答：漏出去的 2 条超纲问题 top1 为 0.635/0.659，而漏召的可回答问题 top1 高达 0.698，**分数区间重叠**，说明 COSINE 衡量的是「像不像」而非「能不能答」。因此 `ABSTAIN_MIN_SCORE` 能力保留、默认关闭（`eval/reports/abstain-policy.md`）。
+
+**未实现（生产侧）**：BM25 + 向量 + RRF 多路召回（评测侧已有对照实验）；Cross-Encoder 级联重排（下一步优先项，用于解决高分区噪声）；查询改写；忠实度评测。检索层低分拒答已实现但默认关闭。生成端提示词已要求严格依据参考资料作答。
 
 ## 5. 与上游 Agent 的集成契约
 

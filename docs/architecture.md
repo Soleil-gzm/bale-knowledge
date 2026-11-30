@@ -102,7 +102,7 @@ async def search(
 |---|---|---|
 | `IngestionService` | 编排加载、切分和 VectorStore 写入 | 同步执行，返回写入 Chunk 数；空内容不写库 |
 | `RetrievalService` | 执行检索、相似度阈值过滤、异步接口适配 | 阈值默认 0.5（可用 `SIMILARITY_THRESHOLD` 覆盖）；`max_results` 截断生效；异步接口使用 `asyncio.to_thread` |
-| `GenerationService` | 组织检索、上下文、问题类型和生成 | 上下文格式为“参考资料 N”；失败抛 `RetrievalError` / `GenerationError`，不再返回伪 `Answer` |
+| `GenerationService` | 组织检索、上下文、问题类型和生成 | 上下文格式为“参考资料 N”；可选 `abstain_min_score` 在低分时短路拒答（`should_abstain()`，默认关闭）；失败抛 `RetrievalError` / `GenerationError` |
 | `CollectionService` | 集合信息和清空 | 直接委托 VectorStore 端口 |
 
 Service 可在不启动 Flask 的情况下直接实例化。测试通过内存端口实现验证编排逻辑。领域异常定义在 `backend/domain/errors.py`，对外只暴露类别码与安全文案，原始异常保留在 `cause` 供日志排查。
@@ -172,7 +172,7 @@ question
 → Flask 序列化 answer/sources
 ```
 
-生成器提示词要求只依据【参考资料】作答，资料为空或不足时明确拒答；这是提示词层约束，检索层没有独立的低分拒答策略，也没有忠实度评测。
+生成器提示词要求只依据【参考资料】作答，资料为空或不足时明确拒答。这是提示词层约束；检索层另有可选的 `ABSTAIN_MIN_SCORE` 低分短路拒答，但评测显示其与漏召的分数区间重叠、当前语料下无收益，因此默认关闭。仍没有忠实度评测。
 
 ### 5.4 集合信息与清空
 

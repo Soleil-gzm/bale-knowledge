@@ -2,7 +2,7 @@
 
 Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检索问答项目。它支持文档上传、文本切分、向量化、相似度检索、带参考来源的生成回答，并提供可脱离 Web 框架使用的检索契约和应用服务。
 
-当前版本已完成地基修复（多集合并发隔离、块/文档级引用坐标、结构化 `filters` 等值过滤）、golden set 评测框架与本地 ollama 真实向量基线、默认本地 ollama Embedding（可选 DashScope）、生成失败的显式错误契约，以及与上游 Agent harness 的内置只读工具 + 只读 MCP server 双路径集成。近期补齐了一组健壮性细节：`top_k` 边界校验、`max_results` 真正生效、入库失败显式化、阈值可配置、问题标签启发式分类与严格依据参考资料作答的提示词；并在评测侧完成了词法 + 向量 RRF 的对照实验（结论是暂不上移生产）。项目仍采用同步文档入库和单路向量检索，适合本地开发、协议集成和小规模知识库实验。
+当前版本已完成地基修复（多集合并发隔离、块/文档级引用坐标、结构化 `filters` 等值过滤）、golden set 评测框架与本地 ollama 真实向量基线、默认本地 ollama Embedding（可选 DashScope）、生成失败的显式错误契约，以及与上游 Agent harness 的内置只读工具 + 只读 MCP server 双路径集成。近期补齐了一组健壮性细节：`top_k` 边界校验、`max_results` 真正生效、入库失败显式化、阈值可配置、问题标签启发式分类与严格依据参考资料作答的提示词。评测集已从 14 块/20 条扩到 49 块/42 条，并完成两组对照实验：词法 + 向量 RRF 融合（扩容后可测 +0.074 召回，但拒答准确率下降，暂不上移生产），以及检索层低分拒答策略（分数区间重叠导致无收益，默认关闭）。项目仍采用同步文档入库和单路向量检索，适合本地开发、协议集成和小规模知识库实验。
 
 ## 文档
 
@@ -35,7 +35,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检�
 - 异步 Ingest Worker、幂等键、任务租约和失败恢复。
 - BM25、RRF 或 Neural Rerank 的生产实现（评测侧已有词法 + 向量 RRF 对照实验，生产链路仍是单路向量）。
 - 基于 ACL、密级或租户维度的授权级 Metadata Filter（等值 `filters` 已支持，见核心特性）。
-- 标准化 Citation、TokenBudget、忠实度评测和检索层硬拒答（生成端提示词已要求只依据参考资料作答）。
+- 标准化 Citation、TokenBudget、忠实度评测，以及基于交叉编码器 rerank 的拒答判据（低分阈值已被实验证明无效）。
 - 用户认证、权限审批、多租户隔离和生产级 API 安全策略。
 - FastAPI、Dockerfile、Docker Compose 和自动化前端测试。
 

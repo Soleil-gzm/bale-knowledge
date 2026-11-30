@@ -39,6 +39,7 @@ cp .env.example backend/.env
 | `LLM_BASE_URL` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | OpenAI 兼容生成端点 |
 | `LLM_MODEL` | `qwen-plus` | 生成模型名 |
 | `SIMILARITY_THRESHOLD` | `0.5` | 检索相似度阈值（`0`–`1`）；非法值记警告并回退默认，不阻断启动 |
+| `ABSTAIN_MIN_SCORE` | 空（关闭） | 检索层低分拒答的 top1 分数底线；留空表示不启用，无命中或 top1 低于底线时直接拒答、不调用生成模型 |
 | `FLASK_HOST` | 代码默认 `0.0.0.0`；`.env.example` 为 `127.0.0.1` | Flask 监听地址 |
 | `FLASK_PORT` | `5000` | Flask 端口 |
 | `FLASK_DEBUG` | `False` | 是否启用 Flask Debug |
@@ -133,6 +134,7 @@ DASHSCOPE_API_KEY=sk-...
 | `chunk_size` | `500` | `VectorDatabaseManager` 构造参数 | 递归切分块大小 |
 | `chunk_overlap` | `50` | `VectorDatabaseManager` 构造参数 | 切分重叠 |
 | `similarity_threshold` | `0.5` | `RetrievalService` 构造参数 | 低于阈值的结果被过滤；生产入口读 `SIMILARITY_THRESHOLD`，评测直接注入 |
+| `abstain_min_score` | `None` | `GenerationService` 构造参数 | 低分拒答底线；生产入口读 `ABSTAIN_MIN_SCORE`，评测用同一 `should_abstain()` |
 | `top_k` | 请求参数，默认 `5` | HTTP/Service | 校验 `1`–`20` 的整数，非整数或越界返回 400；MCP 复用同一组常量 |
 | `filters` | 已实现（Service 层） | `RetrievalService.search_sync` | 等值条件翻译为 Milvus 表达式（字段白名单 + 值转义，非法字段/类型拒绝）；HTTP 尚未暴露 |
 | `filter_expression` | 旧兼容路径 | HTTP 请求体 | 原样传给 Milvus 表达式，不是通用过滤语言 |
