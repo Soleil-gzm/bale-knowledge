@@ -8,9 +8,25 @@
 
 分层没有漂移：`backend/domain` 不 import 任何外层模块，`backend/services` 只依赖 `domain`，生产代码不 import `eval/`，`RerankVectorStore` / `HybridVectorStore` / `rrf_fuse` 只存在于评测侧。组合根 `composition.py` 是唯一的依赖装配点，没有绕过注入直接 new 适配器的情况。
 
-漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。
+漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。两项高优先级漂移已于同日修复，记录见下节；其余 8 项仍待处理。
 
-## 高：Office 上传声称支持，默认安装下必定失败
+## 修复记录（2026-11-30）
+
+**① Office 上传**——改为「保留真正能解析的格式，其余明确拒绝」：
+
+- 新增 `backend/adapters/office_documents.py`：`.docx` 用 `docx2txt` 抽正文，`.xlsx` 用 `openpyxl` 按工作表抽取（空行跳过、单元格制表符分隔）。不引入 `unstructured`（它需要 libreoffice/pandoc 等系统依赖）。
+- `requirements.txt` 增加 `docx2txt==0.9`、`openpyxl==3.1.5`，默认安装即支持 DOCX/XLSX。
+- 白名单改为 `.txt/.md/.pdf/.csv/.docx/.xlsx`；`.doc/.xls` 在上传层返回 400 并提示「请另存为 `.docx`/`.xlsx` 后上传」，不再等到解析阶段被包成「文件内容有问题」。
+- `load_document` 的分派从 LangChain 可选 Loader 改为显式调用适配器，旧版格式在适配器内也会被拒绝（内部调用方绕过 HTTP 时同样生效）。
+- 实测：真实服务 + milvus-lite + ollama 上传 `spec.docx` / `fields.xlsx` 成功，检索命中来源与内容正确；`.doc` 返回 400 与预期文案。
+- 顺带发现并规避一个存储约束：Milvus 集合字段由首次写入决定，后加的自定义 metadata（如 `sheet`）会被静默丢弃，因此多工作表时把表名写进正文而非 metadata。
+
+**② 启动 fail-fast**——`init_vector_system()` 不再返回 `False`，失败即抛 `StartupError`（含原因与三条排查提示）；`register_vector_routes()` 不再吞掉结果，`create_app()` 因此失败，`python -m backend.server` 捕获后打印「启动失败」并以退出码 1 终止。
+
+- 实测两条路径：非法 `EMBEDDING_PROVIDER` → 退出码 1；`MILVUS_DB_PATH` 指向不存在的目录 → 退出码 1，stderr 给出「Open local milvus failed, dir ... not exists」。修复前这两种情况都会「启动成功、接口全部 400」。
+- 测试新增 3 项：初始化失败抛 `StartupError`、路由注册向上传播、`create_app` 拒绝启动。
+
+## 高：Office 上传声称支持，默认安装下必定失败（已修复）
 
 | 位置 | 声称 | 事实 |
 |---|---|---|
@@ -24,7 +40,7 @@
 
 建议之一（择一）：把 `.doc` 从白名单移除并说明只支持 `.docx`；把 `docx2txt`、`unstructured` 写进 `requirements.txt`（或新增 `requirements-office.txt`）并在 quickstart 给出命令；把 `IngestionError` 的文案区分"依赖缺失"与"文件损坏"。
 
-## 高：启动失败被静默吞掉，服务"起来了但全 400"
+## 高：启动失败被静默吞掉，服务"起来了但全 400"（已修复）
 
 `backend/api_integration.py:47-69` 的 `init_vector_system()` 捕获所有异常后只 `logger.error` 并 `return False`；`register_vector_routes()`（同文件 326-335 行）忽略返回值。`backend/server.py:13` 照常完成 `create_app()`。
 
@@ -122,18 +138,17 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 
 | 能力 | 状态 |
 |---|---|
-| 上传 → 解析（TXT/PDF/CSV）→ 切分 → ollama embedding → Milvus 写入 | 通，`/upload_file` 含大小与类型校验 |
+| 上传 → 解析（TXT/MD/PDF/CSV/DOCX/XLSX）→ 切分 → ollama embedding → Milvus 写入 | 通，`/upload_file` 含大小与类型校验；旧版 DOC/XLS 明确拒绝 |
 | 单路向量检索 + 相似度阈值 + 结构化 `filters`（服务层） | 通，阈值 0.5 有评测依据 |
 | 带来源生成（OpenAI 兼容，可切 ollama）+ 严格拒答提示词 | 通，失败返回显式错误码 |
 | 多集合并发隔离、块/文档级引用坐标 | 通 |
 | HTTP API 6 个端点 + Vue 单页对话界面 | 通，浏览器实测过 |
 | 只读 MCP server（1 个工具）+ harness 内置工具 | 双路径均实测 |
 | 评测框架：4 后端（词法 / 向量 / hybrid / +rerank）、拒答策略对比、阈值扫描 | 通，报告齐全 |
-| 测试 197 passed / 1 skipped | 通 |
+| 测试 209 passed / 1 skipped | 通 |
 
 半成品：
 
-- **Office 上传**：白名单与文档都声称支持，默认依赖缺失，必失败（见第一节）。
 - **前端**：功能可用，但 API 地址硬编码、无组件测试、单包 1.25 MB（element-plus 全量引入）。
 - **真实 Milvus Standalone**：只跑过 milvus-lite；19530 当前未监听，standalone 路径未实测。
 
@@ -141,7 +156,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 
 建议的下一步顺序（按性价比，与"不过度设计"的约定一致）：
 
-1. 修两个高优先级漂移：Office 依赖与 `.doc` 白名单、启动 fail-fast——改动小、直接提升可信度。
+1. ~~修两个高优先级漂移：Office 依赖与 `.doc` 白名单、启动 fail-fast~~ —— 已完成。
 2. 修中优先级：把 `/query` 的错误安全化推广到另外三个端点；删除 `document_loader.py`；`DEFAULT_TOP_K` 去重；确定 embedding 失败的 `error` 码归属（改代码或改文档，二者择一）。
 3. 查询改写实验（评测驱动）：剩余 2 条漏召都是口语化问法，改写比继续堆精排更对症。
 4. 生产化（认证、异步、多租户）继续后置，除非要在面试里展示"能上线"的部分。

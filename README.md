@@ -17,7 +17,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检�
 ## 核心特性
 
 - **文档入库**：通过 multipart 上传文件，完成加载、递归切分、Embedding 和 Milvus 写入。
-- **多格式加载**：TXT、PDF、CSV 使用当前显式依赖即可处理；DOC/DOCX/XLS/XLSX 通过 LangChain 可选加载器接入，需安装相应额外依赖。
+- **多格式加载**：TXT、MD、PDF、CSV 直接解析；DOCX/XLSX 由 `docx2txt` 与 `openpyxl` 抽取正文（默认依赖已包含）；旧版二进制 DOC/XLS 需另存为 OOXML 后上传。
 - **向量检索**：Milvus 使用 COSINE 度量和 HNSW 索引，返回真实相似度分数，并按阈值过滤。
 - **结构化过滤**：`RetrievalService` 支持等值 `filters`，翻译为带字段白名单与值转义的 Milvus 表达式（HTTP 接口暂未暴露，仅 Python 服务调用方可直接使用）。
 - **生成问答**：通过 OpenAI-compatible API 生成回答，同时返回检索内容、元数据和分数。
@@ -66,6 +66,7 @@ bale-knowledge/
 ├── backend/
 │   ├── adapters/
 │   │   ├── legacy_documents.py   # 复用现有加载和切分逻辑
+│   │   ├── office_documents.py   # DOCX/XLSX 轻量解析
 │   │   └── openai_generator.py   # OpenAI-compatible 生成适配器
 │   ├── domain/
 │   │   ├── models.py             # Chunk、SearchHit、Answer
@@ -139,7 +140,7 @@ python -m backend.server
 | POST | `/clear_collection` | 显式清空指定集合 |
 | GET | `/` | Flask 根路径状态文本 |
 
-上传限制为 20 MiB；允许的扩展名为 `.txt`、`.pdf`、`.csv`、`.docx`、`.doc`、`.xlsx`、`.xls`。集合清空接口没有认证保护，不应直接暴露在不受信网络中。
+上传限制为 20 MiB；允许的扩展名为 `.txt`、`.md`、`.pdf`、`.csv`、`.docx`、`.xlsx`。旧版 `.doc`/`.xls` 会返回 400 并提示另存为 OOXML。集合清空接口没有认证保护，不应直接暴露在不受信网络中。
 
 ## MCP 接入（只读）
 

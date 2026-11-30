@@ -34,7 +34,7 @@ Content-Type: multipart/form-data
 | `file` | 文件 | 是 | 单个文件，扩展名必须在白名单内 |
 | `collection_name` | 字符串 | 否 | 默认字面量 `agent_rag`，不是 `COLLECTION_NAME` 配置 |
 
-允许的扩展名：`.txt`、`.pdf`、`.csv`、`.docx`、`.doc`、`.xlsx`、`.xls`。Office 格式还需要安装对应 Loader 的可选依赖。
+允许的扩展名：`.txt`、`.md`、`.pdf`、`.csv`、`.docx`、`.xlsx`。旧版二进制格式 `.doc`/`.xls` 返回 400，并提示另存为 `.docx`/`.xlsx`——这两类格式无法用纯 Python 可靠解析，与其在解析阶段失败，不如在上传层明确拒绝。DOCX 由 `docx2txt`、XLSX 由 `openpyxl` 解析，均为默认依赖。
 
 ```bash
 curl -X POST http://127.0.0.1:5000/api/vector/upload_file \
@@ -68,7 +68,7 @@ curl -X POST http://127.0.0.1:5000/api/vector/upload_file \
 
 | 状态码 | 触发条件 |
 |---|---|
-| `400` | 服务未初始化、缺少 `file` 字段、文件名为空、扩展名不在白名单 |
+| `400` | 服务未初始化、缺少 `file` 字段、文件名为空、扩展名不在白名单（含旧版 `.doc`/`.xls`） |
 | `413` | `Content-Length` 超过 20 MiB |
 | `500` | 解析、切分、Embedding 或写入失败；领域异常响应带 `error: ingestion_failed`，未预期异常带 `error: internal_error` |
 

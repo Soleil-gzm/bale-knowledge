@@ -170,7 +170,7 @@ curl -X POST http://127.0.0.1:5000/api/vector/upload_file \
   -F "file=@/tmp/bale-knowledge-sample.txt"
 ```
 
-成功响应包含 `success`、`message` 和 `database_info`。上传接口限制为 20 MiB，支持 TXT、PDF、CSV，以及安装了相应可选 Loader 依赖的 DOC/DOCX/XLS/XLSX。
+成功响应包含 `success`、`message` 和 `database_info`。上传接口限制为 20 MiB，支持 TXT、MD、PDF、CSV、DOCX、XLSX；旧版 DOC/XLS 会提示另存为 OOXML 后上传。
 
 执行纯检索，不调用生成模型：
 
@@ -326,9 +326,9 @@ npm run build
 
 ### 上传返回 400 或 413
 
-- 400：检查 multipart 字段名必须为 `file`，以及扩展名是否在白名单中。
+- 400：检查 multipart 字段名必须为 `file`，以及扩展名是否在白名单中。旧版 `.doc`/`.xls` 会单独提示「请另存为 `.docx`/`.xlsx` 后上传」。
 - 413：请求超过 20 MiB，请压缩或拆分输入。
-- Office 文件还需安装相应 Loader 的可选依赖；扩展名被允许不代表所有解析依赖已经安装。
+- 500：文件解析失败（损坏、加密或结构异常）或集合维度冲突，查看后端 stderr；DOCX/XLSX 的解析依赖已包含在 `requirements.txt`，无需额外安装。
 
 ### 上传成功后检索不到内容
 

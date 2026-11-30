@@ -75,6 +75,7 @@ smoke 使用固定 16 维测试 Embedding 和随机临时集合，验证写入�
 | `tests/test_retriever_contract.py` | Fake 与真实 `RetrievalService` 共享 namespace、Top-K、顺序与空结果用例 |
 | `tests/test_services.py` | 入库、阈值、生成、异常与集合委托 |
 | `tests/test_document_ingestion.py` | 文档加载、切分与空内容行为 |
+| `tests/test_office_documents.py` | DOCX/XLSX 适配器：正文抽取、空文档、多工作表与空行跳过 |
 | `tests/test_adapters.py` | Chunk/Document/SearchHit 转换与配置传递 |
 | `tests/test_composition.py` | 组合根装配与依赖替换 |
 | `tests/test_api_uploads.py` | Flask 上传边界：扩展名、大小、临时文件清理 |

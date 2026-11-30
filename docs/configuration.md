@@ -75,7 +75,7 @@ FLASK_PORT=5000
 FLASK_DEBUG=False
 ```
 
-前提：ollama 服务已启动，且 `qwen3-embedding:0.6b` 已拉取（`ollama list` 可查）。应用启动时会执行一次 Embedding 验证；服务未启动或模型不存在会**明确报错并终止启动**，不再静默回退到外网模型。
+前提：ollama 服务已启动，且 `qwen3-embedding:0.6b` 已拉取（`ollama list` 可查）。应用启动时会执行一次 Embedding 验证；服务未启动或模型不存在会**明确报错并终止启动**（进程以非零码退出，stderr 打印「启动失败」与逐项排查提示），不再静默回退到外网模型，也不会以「服务已启动但接口全部 400」的假成功状态运行。
 
 ### 3.1b 可选：DashScope
 
@@ -184,7 +184,9 @@ MILVUS_INTEGRATION=1 python -m pytest -q tests/test_milvus_smoke.py
 | `本地 ollama Embedding 不可用` | ollama 服务未启动或模型未拉取 | 确认 `ollama list` 含 `qwen3-embedding:0.6b`，或设置 `OLLAMA_EMBEDDING_MODEL` |
 | `DashScope Embedding 验证失败` | Key、模型名、额度或网络异常 | 修复 DashScope 配置；或改用默认 ollama |
 | `不支持的 EMBEDDING_PROVIDER` | 环境变量值拼写错误 | 只接受 `ollama` / `dashscope` |
-| 启动成功但上传返回 500 | Loader 依赖缺失、文件解析失败或集合维度冲突 | 查看后端 stderr；确认 Office 可选依赖 |
+| 启动即退出并打印「启动失败」 | Embedding、Milvus 或 Provider 配置不可用，启动自检失败 | 按 stderr 的三条排查项逐项检查；这是设计行为，不提供「半可用」降级 |
+| 上传返回 400 且提示旧版格式 | `.doc` / `.xls` 不在白名单 | 另存为 `.docx` / `.xlsx` 后重新上传 |
+| 上传返回 500 | 文件损坏/加密/结构异常，或集合维度冲突 | 查看后端 stderr；DOCX/XLSX 解析依赖已随 `requirements.txt` 安装 |
 | 检索分数异常低或为空 | 查询与文档无词义/向量相似性，或阈值过滤（默认 `0.5`，可由 `SIMILARITY_THRESHOLD` 调整） | 检查原始分数、集合与阈值配置是否一致 |
 | 前端请求被 CORS 或网络拦截 | API 地址写死为 `localhost:5000` | 修改 `API_BASE` 并重启 Vite |
 
