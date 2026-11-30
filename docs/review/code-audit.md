@@ -9,9 +9,10 @@
 - 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
   ```
   conda run -n multi-turn-task-agent python -m pytest -q
-  # 99 passed, 1 skipped（1 条 langchain-community 停用警告）
+  # 158 passed, 1 skipped（1 条 langchain-community 停用警告）
   ```
   `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
+- 范围约定：本项目定位为功能闭环、可展示的原型；认证、多租户、ACL、异步 Worker、对象存储、容器化与 CI 等生产化能力暂缓，因此 P2-1 / P2-5 / P2-8 不做。
 
 ## 1.1 修复状态（本次审查后）
 
@@ -22,14 +23,20 @@
 | P1-3 | 已修复 | 入库注入稳定 `document_id`/`chunk_id`，HTTP 响应显式暴露定位字段 |
 | P0-3 | 已消解 | 移除 HuggingFace 静默回退，`_init_embeddings` 改为失败直接抛错；默认本地 ollama（1024 维）、可选 DashScope，维度不匹配风险随回退路径删除而消解 |
 | P1-2 | 已修复 | 生成/检索失败改为领域异常显式传播；API 返回 `success: false` + 500 + `error` 码；新增失败路径契约测试 |
-| P2-x | 待评估 | 见第 3 节表格 |
+| P2-2 | 已修复 | `k` 在 HTTP 与 MCP 入口统一校验为 `1`–`20` 的整数，非整数或越界返回 400 |
+| P2-3 | 已修复 | `max_results` 在 `RetrievalService.search_sync` 中真正截断，评测侧显式放开候选数 |
+| P2-4 | 已修复 | `classify_question()` 改为措辞启发式标签，只作展示，不参与检索决策 |
+| P2-6 | 已修复 | 加载/切分/Embedding 失败抛 `IngestionError`，不再吞异常返回空结果或原文 |
+| P2-7 | 已修复 | 阈值可通过 `SIMILARITY_THRESHOLD` 配置（默认 0.5），非法值回退默认 |
+| P2-9 | 已修复（提示词层） | 生成端改为只依据参考资料作答、资料不足时明确拒答；检索层仍无独立低分拒答策略 |
+| P2-1 / P2-5 / P2-8 | 暂缓 | 集合名校验、client 复用与 timeout、前端 API 地址配置属生产化/运维项，当前阶段不做 |
 
 ## 2. 实现阶段评估
 
 | 维度 | 完成度 | 依据 |
 |---|---|---|
 | 工程结构 | 约 70% | 领域/服务/适配器/存储分层、`Protocol` 端口、组合根注入、契约测试、Fake、兼容门面、技术文档 |
-| RAG 能力 | 约 35% | 单路向量检索 + 固定阈值 0.5；无混合检索 / rerank / 查询改写 / 严格拒答 |
+| RAG 能力 | 约 45% | 单路向量检索 + 可配置阈值（默认 0.5）；评测侧完成混合召回对照实验但未上生产；生成端严格依据资料作答；无 rerank / 查询改写 / 检索层硬拒答 |
 | 集成能力 | 内置工具 + MCP 双路径已打通 | `Retriever` 契约同时被 harness 内置只读 HTTP 工具与只读 MCP server 消费；两者端到端验证通过 |
 
 **定性**：架构完善的朴素 RAG 原型。功能闭环（上传→切分→Embedding→Milvus→检索→带来源回答）可用，算法仍处于入门阶段，生产化能力（认证、幂等、版本、异步 worker）基本空白。
@@ -73,27 +80,27 @@
 
 ### P2 — 健壮性与工程细节
 
-| 编号 | 发现 | 位置 |
-|---|---|---|
-| P2-1 | `collection_name` 未校验直接作为 Milvus 集合名，叠加无认证的 `clear_collection` | `api_integration.py` |
-| P2-2 | `k` 来自 JSON 无范围校验，负值/超大值透传 Milvus | `api_integration.py` |
-| P2-3 | `max_results=10` 定义后从未用于结果截断 | `services/retrieval.py` |
-| P2-4 | `classify_question()` 恒返回"通用查询"，是占位 stub | `services/generation.py` |
-| P2-5 | 每次生成都新建 OpenAI client，无 timeout / max_tokens，`temperature=0.7` 偏高 | `adapters/openai_generator.py` |
-| P2-6 | `load_document` / `get_embedding` 吞异常返回空列表，`split_documents` 吞异常返回原文 | `vector_db_manager.py` |
-| P2-7 | 相似度 0.5 为硬编码硬过滤阈值，未按 embedding 模型校准 📄 | `services/retrieval.py` |
-| P2-8 | 前端 API Base 硬编码 `localhost:5000` 📄 | `RagChat.vue` |
-| P2-9 | 系统提示允许"资料不足时用通用知识回答"，非严格知识库限定模式 📄 | `openai_generator.py` |
+| 编号 | 发现 | 状态 | 位置 |
+|---|---|---|---|
+| P2-1 | `collection_name` 未校验直接作为 Milvus 集合名，叠加无认证的 `clear_collection` | 暂缓（生产化） | `api_integration.py` |
+| P2-2 | `k` 来自 JSON 无范围校验，负值/超大值透传 Milvus | 已修复 | `api_integration.py` |
+| P2-3 | `max_results=10` 定义后从未用于结果截断 | 已修复 | `services/retrieval.py` |
+| P2-4 | `classify_question()` 恒返回"通用查询"，是占位 stub | 已修复 | `services/generation.py` |
+| P2-5 | 每次生成都新建 OpenAI client，无 timeout / max_tokens，`temperature=0.7` 偏高 | 暂缓（生产化） | `adapters/openai_generator.py` |
+| P2-6 | `load_document` / `get_embedding` 吞异常返回空列表，`split_documents` 吞异常返回原文 | 已修复 | `vector_db_manager.py` |
+| P2-7 | 相似度 0.5 为硬编码硬过滤阈值，未按 embedding 模型校准 📄 | 已修复（可配置，默认不变） | `services/retrieval.py` |
+| P2-8 | 前端 API Base 硬编码 `localhost:5000` 📄 | 暂缓（生产化） | `RagChat.vue` |
+| P2-9 | 系统提示允许"资料不足时用通用知识回答"，非严格知识库限定模式 📄 | 已修复（提示词层） | `openai_generator.py` |
 
 ## 4. 技术栈盘点
 
 **已实现**：Flask Blueprint + Vue 3/Vite；Milvus + pymilvus 向量检索与多集合管理；DashScope / OpenAI 兼容客户端 + Embedding；PDF/DOCX/XLSX 解析 + LangChain 切分；等值 metadata 过滤；块/文档级引用定位；DDD 分层 + Protocol 端口 + 组合根依赖注入；只读 MCP server（`FastMCP`，单一 `search_knowledge` 工具）；pytest 契约测试 + Fake 适配器 + 兼容门面。
 
-**评测基础设施**：已有 golden set 评测框架（`eval/`），含 14 块合成语料、20 条五类标注问题、Recall@k/MRR/nDCG/拒答准确率与阈值扫描。两个后端已产出基线：离线词法 baseline，以及 milvus-lite + 本地 ollama embedding 的真实向量基线。真实基线显示默认阈值 0.5 在向量检索下合理（Recall@5=0.938，拒答准确率=0.95），与词法 baseline 结论相反，印证阈值需绑定后端分数分布。
+**评测基础设施**：已有 golden set 评测框架（`eval/`），含 14 块合成语料、20 条五类标注问题、Recall@k/MRR/nDCG/拒答准确率与阈值扫描。三个后端已产出基线：离线词法 baseline、milvus-lite + 本地 ollama embedding 的真实向量基线，以及词法 + 向量 RRF 的混合召回对照。真实基线显示默认阈值 0.5 在向量检索下合理（Recall@5=0.938，拒答准确率=0.95），与词法 baseline 结论相反，印证阈值需绑定后端分数分布。混合召回在宽阈值区间把 Recall/MRR/nDCG 顶到 1.000，但拒答准确率上限只有 0.900、且受小样本天花板限制，因此**只作为评测结论，未上移生产**（详见 `eval/reports/hybrid-comparison.md`）。
 
 **Embedding 依赖**：原教程默认 DashScope（需 API Key），失败回退 HuggingFace（需访问 huggingface.co），国内网络下均不可靠。评测与本地开发已提供 ollama 本地模型路径（`qwen3-embedding:0.6b`，1024 维），无外部网络与 torch 依赖。
 
-**未实现**：BM25 + 向量 + RRF 多路召回；Cross-Encoder 级联重排；严格证据拒答与忠实度评测。
+**未实现（生产侧）**：BM25 + 向量 + RRF 多路召回（评测侧已有对照实验）；Cross-Encoder 级联重排；检索层硬拒答与忠实度评测。生成端提示词已要求严格依据参考资料作答。
 
 ## 5. 与上游 Agent 的集成契约
 
@@ -119,7 +126,7 @@
 2. **决策**：Retrieval Pipeline → Retrieval Decision System，先按问题类型路由（简单事实/精确编号/跨文档综合/实时信息/数据计算），再选 Traditional RAG / Keyword+Metadata / Agentic RAG / Tool。
 3. **信任**：引用追溯到页码段落、Metadata 升为一等公民（部门/版本/生效时间/密级）、低分拒答。
 
-本项目处于第 1 阶段（单路向量 + 固定阈值），工程结构优于算法能力。
+本项目生产链路仍处于第 1 阶段（单路向量 + 可配置阈值），工程结构优于算法能力。评测侧已完成一次第 2 阶段对照实验：混合召回在宽阈值区间更稳健，但拒答准确率下降且受小样本天花板限制，按「验证有效才上生产」的约定暂不上移。
 
 ## 7. 复现与验证
 
