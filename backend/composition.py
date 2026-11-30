@@ -36,6 +36,22 @@ def similarity_threshold_from_env() -> float:
     return value
 
 
+def abstain_min_score_from_env() -> float | None:
+    """读取检索层拒答的 top1 分数底线；未配置返回 None，保持原有行为。"""
+    raw = os.getenv("ABSTAIN_MIN_SCORE")
+    if raw is None or not raw.strip():
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("ABSTAIN_MIN_SCORE=%r 不是数值，按未配置处理", raw)
+        return None
+    if not 0.0 <= value <= 1.0:
+        logger.warning("ABSTAIN_MIN_SCORE=%r 超出 [0,1]，按未配置处理", raw)
+        return None
+    return value
+
+
 @dataclass(frozen=True, slots=True)
 class ServiceContainer:
     ingestion: IngestionService
@@ -68,6 +84,10 @@ def create_services(
     return ServiceContainer(
         ingestion=IngestionService(processor, store),
         retrieval=retrieval,
-        generation=GenerationService(retrieval, OpenAICompatibleGenerator()),
+        generation=GenerationService(
+            retrieval,
+            OpenAICompatibleGenerator(),
+            abstain_min_score=abstain_min_score_from_env(),
+        ),
         collections=CollectionService(store),
     )

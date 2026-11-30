@@ -6,15 +6,28 @@ from typing import Any
 from backend.domain.errors import GenerationError, KnowledgeError, RetrievalError
 from backend.domain.models import Answer
 from backend.domain.ports import AnswerGenerator
+from backend.services.abstention import ABSTAIN_ANSWER, should_abstain
 from backend.services.retrieval import RetrievalService
 
 logger = logging.getLogger(__name__)
 
 
 class GenerationService:
-    def __init__(self, retriever: RetrievalService, generator: AnswerGenerator):
+    def __init__(
+        self,
+        retriever: RetrievalService,
+        generator: AnswerGenerator,
+        *,
+        abstain_min_score: float | None = None,
+    ):
+        """`abstain_min_score` 为 None 时行为不变：把空上下文交给生成器判断。
+
+        设置后，无命中或 top1 分数低于该值即直接拒答，不调用生成模型：
+        阈值过滤解决「不相关的块」，低分底线解决「相关但证据太弱」。
+        """
         self.retriever = retriever
         self.generator = generator
+        self.abstain_min_score = abstain_min_score
 
     def answer(
         self,
@@ -45,6 +58,15 @@ class GenerationService:
             logger.error("检索失败: %s", exc)
             raise RetrievalError(cause=exc) from exc
 
+        if self._should_abstain(sources):
+            logger.info(
+                "检索层拒答：命中 %d 条，top1=%s，底线=%s",
+                len(sources),
+                f"{sources[0].score:.3f}" if sources else "n/a",
+                self.abstain_min_score,
+            )
+            return Answer(answer=ABSTAIN_ANSWER, question_type=question_type, sources=[])
+
         context = "\n\n".join(
             f"参考资料{index}: {hit.content}"
             for index, hit in enumerate(sources, start=1)
@@ -61,6 +83,13 @@ class GenerationService:
             answer=answer,
             question_type=question_type,
             sources=sources,
+        )
+
+    def _should_abstain(self, sources: list[Any]) -> bool:
+        """低分底线未配置时不拒答；配置后无命中或 top1 过低都拒答。"""
+        return should_abstain(
+            top_score=sources[0].score if sources else None,
+            min_score=self.abstain_min_score,
         )
 
     # 轻量启发式：只按问题措辞打标签供调用方参考，不改变检索行为。
