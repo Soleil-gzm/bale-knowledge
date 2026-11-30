@@ -37,6 +37,7 @@ cp .env.example backend/.env
 | `DASHSCOPE_API_KEY` | 空 | DashScope Embedding 认证；同时被生成适配器复用为 LLM Key |
 | `LLM_BASE_URL` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | OpenAI 兼容生成端点 |
 | `LLM_MODEL` | `qwen-plus` | 生成模型名 |
+| `SIMILARITY_THRESHOLD` | `0.5` | 检索相似度阈值（`0`–`1`）；非法值记警告并回退默认，不阻断启动 |
 | `FLASK_HOST` | 代码默认 `0.0.0.0`；`.env.example` 为 `127.0.0.1` | Flask 监听地址 |
 | `FLASK_PORT` | `5000` | Flask 端口 |
 | `FLASK_DEBUG` | `False` | 是否启用 Flask Debug |
@@ -107,7 +108,7 @@ DASHSCOPE_API_KEY=sk-...
 
 **当前实现没有独立的 `LLM_API_KEY`**，所以即使换用其他生成服务，也必须把对应 Key 写进 `DASHSCOPE_API_KEY`；ollama 场景填任意非空占位值即可。Embedding 与生成是两个独立选择：`EMBEDDING_PROVIDER` 只管 Embedding，`LLM_*` 只管生成，可自由组合（例如本地 ollama embedding + DashScope 生成，或反过来）。
 
-**当前 DashScope Key 未配置时生成端不可用**：`/search` 纯检索仍可正常演示；`/query` 会走生成失败文案。快速本地验证建议把 `LLM_*` 切到 ollama。
+**当前 DashScope Key 未配置时生成端不可用**：`/search` 纯检索仍可正常演示；`/query` 会返回 `generation_failed` 错误（`success: false` + HTTP 500），不再把错误文案当作答案。快速本地验证建议把 `LLM_*` 切到 ollama。
 
 ### 3.3 维度约束
 
@@ -130,8 +131,8 @@ DASHSCOPE_API_KEY=sk-...
 |---|---|---|---|
 | `chunk_size` | `500` | `VectorDatabaseManager` 构造参数 | 递归切分块大小 |
 | `chunk_overlap` | `50` | `VectorDatabaseManager` 构造参数 | 切分重叠 |
-| `similarity_threshold` | `0.5` | `RetrievalService` 构造参数 | 低于阈值的结果被过滤 |
-| `top_k` | 请求参数，默认 `5` | HTTP/Service | 不做范围校验，建议传正整数 |
+| `similarity_threshold` | `0.5` | `RetrievalService` 构造参数 | 低于阈值的结果被过滤；生产入口读 `SIMILARITY_THRESHOLD`，评测直接注入 |
+| `top_k` | 请求参数，默认 `5` | HTTP/Service | 校验 `1`–`20` 的整数，非整数或越界返回 400；MCP 复用同一组常量 |
 | `filters` | 已实现（Service 层） | `RetrievalService.search_sync` | 等值条件翻译为 Milvus 表达式（字段白名单 + 值转义，非法字段/类型拒绝）；HTTP 尚未暴露 |
 | `filter_expression` | 旧兼容路径 | HTTP 请求体 | 原样传给 Milvus 表达式，不是通用过滤语言 |
 
@@ -181,7 +182,7 @@ MILVUS_INTEGRATION=1 python -m pytest -q tests/test_milvus_smoke.py
 | `DashScope Embedding 验证失败` | Key、模型名、额度或网络异常 | 修复 DashScope 配置；或改用默认 ollama |
 | `不支持的 EMBEDDING_PROVIDER` | 环境变量值拼写错误 | 只接受 `ollama` / `dashscope` |
 | 启动成功但上传返回 500 | Loader 依赖缺失、文件解析失败或集合维度冲突 | 查看后端 stderr；确认 Office 可选依赖 |
-| 检索分数异常低或为空 | 查询与文档无词义/向量相似性，或阈值 0.5 过滤 | 检查原始分数与集合是否一致 |
+| 检索分数异常低或为空 | 查询与文档无词义/向量相似性，或阈值过滤（默认 `0.5`，可由 `SIMILARITY_THRESHOLD` 调整） | 检查原始分数、集合与阈值配置是否一致 |
 | 前端请求被 CORS 或网络拦截 | API 地址写死为 `localhost:5000` | 修改 `API_BASE` 并重启 Vite |
 
 完整排错清单见[快速启动 §12](quickstart.md#12-常见问题排查)。

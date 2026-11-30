@@ -6,10 +6,10 @@
 
 - 基础前缀：`http://<host>:<port>/api/vector`
 - 请求与响应均为 JSON（上传接口为 `multipart/form-data`）。
-- 成功响应包含 `"success": true`；业务失败返回 `"success": false` 与 `message`。`/query` 的失败响应额外带 `error` 类别码，详见[生成问答](#5-生成问答)。
+- 成功响应包含 `"success": true`；业务失败返回 `"success": false` 与 `message`。`/query` 与 `/upload_file` 的失败响应额外带 `error` 类别码，详见[上传文档](#3-上传文档)与[生成问答](#5-生成问答)。
 - 当前**没有认证、授权、限流或集合级 ACL**，CORS 对所有来源开放，只应在本机或可信内网使用。
 - `collection_name` 对应 Milvus 集合名。集合不存在时检索返回空结果，不会自动创建。
-- 检索结果默认经过相似度阈值 `0.5` 过滤；`score` 是向量相似度，不是答案置信度。
+- 检索结果默认经过相似度阈值 `0.5` 过滤（生产侧可用 `SIMILARITY_THRESHOLD` 覆盖）；`score` 是向量相似度，不是答案置信度。
 
 ## 2. 接口总览
 
@@ -62,6 +62,7 @@ curl -X POST http://127.0.0.1:5000/api/vector/upload_file \
 
 - 文件保存到独立临时目录，成功或失败后都会清理。
 - 加载 → 递归切分 → Embedding → 写入 Milvus 全部在请求内同步完成。
+- 加载、切分或 Embedding 失败会抛 `IngestionError`，接口返回 `error: ingestion_failed` 与安全 `message`，不再静默返回空结果。
 - 未产生任何文本块时返回 500（`文件处理失败`）。
 - 没有去重：同一文件重复上传会产生重复块。
 
@@ -69,7 +70,7 @@ curl -X POST http://127.0.0.1:5000/api/vector/upload_file \
 |---|---|
 | `400` | 服务未初始化、缺少 `file` 字段、文件名为空、扩展名不在白名单 |
 | `413` | `Content-Length` 超过 20 MiB |
-| `500` | 解析、切分、Embedding 或写入失败 |
+| `500` | 解析、切分、Embedding 或写入失败；领域异常响应带 `error: ingestion_failed`，未预期异常带 `error: internal_error` |
 
 ## 4. 相似度检索
 
@@ -82,7 +83,7 @@ Content-Type: application/json
 |---|---|---|---|
 | `query` | 字符串 | 是 | 查询文本 |
 | `collection_name` | 字符串 | 是 | 目标集合 |
-| `k` | 整数 | 否 | 候选数量，默认 `5`；不做范围校验 |
+| `k` | 整数 | 否 | 候选数量，默认 `5`；必须是 `1`–`20` 的整数，否则返回 400 |
 | `filter_expression` | 字符串 | 否 | 旧兼容路径，原样传给 Milvus 表达式 |
 
 ```bash
@@ -111,14 +112,14 @@ curl -X POST http://127.0.0.1:5000/api/vector/search \
 }
 ```
 
-- 结果先按 Milvus 相似度返回，再由 `RetrievalService` 过滤低于 `0.5` 的命中。
+- 结果先按 Milvus 相似度返回，再由 `RetrievalService` 过滤低于阈值（默认 `0.5`，可由 `SIMILARITY_THRESHOLD` 覆盖）的命中。
 - `source` / `chunk_id` / `document_id` / `page` 来自入库时注入的 metadata，供引用定位；`page` 仅 PDF 等带页码的文档有值，其余为 `null`。
 - 结构化 `filters` 未在 HTTP 暴露；`filter_expression` 只用于旧接口兼容，不适合作为不受信用户的通用过滤语言。
 - 该接口不调用生成模型，可用于区分「检索问题」与「生成问题」。
 
 | 状态码 | 触发条件 |
 |---|---|
-| `400` | 服务未初始化、缺少 `query` 或 `collection_name` |
+| `400` | 服务未初始化、缺少 `query` 或 `collection_name`、`k` 非整数或超出 `1`–`20` |
 | `500` | Milvus 查询或表达式执行失败 |
 
 ## 5. 生成问答
@@ -132,7 +133,7 @@ Content-Type: application/json
 |---|---|---|---|
 | `question` | 字符串 | 是 | 用户问题 |
 | `collection_name` | 字符串 | 是 | 检索目标集合 |
-| `k` | 整数 | 否 | 检索条数，默认 `5` |
+| `k` | 整数 | 否 | 检索条数，默认 `5`；必须是 `1`–`20` 的整数 |
 | `filter_expression` | 字符串 | 否 | 旧兼容过滤表达式 |
 
 ```bash
@@ -166,7 +167,8 @@ curl -X POST http://127.0.0.1:5000/api/vector/query \
 语义说明：
 
 - 上下文按 `参考资料1`、`参考资料2` 拼接；没有命中时向模型传 `(无)`。
-- 系统提示允许模型在资料不足时使用通用知识，并在开头声明。因此**回答不保证限定在知识库内容内**。
+- `question_type` 是按问句措辞打的启发式标签（如「精确编号查询」「对比查询」「操作流程查询」），只作展示与调试参考，不参与检索或生成决策。
+- 系统提示要求**只依据参考资料回答**，资料为空或不足时明确回复无法回答，不再鼓励使用通用知识补充。但这只是提示词层约束，不是检索层的硬拒答。
 - 检索或生成失败不再伪装成答案：服务层抛领域异常，接口返回 `success: false` 与 HTTP 500，并带 `error` 类别码和安全的 `message`。错误响应**不含** `answer` / `sources` 字段，调用方只需判断 `success` 即可区分成功与失败。
 - `message` 是固定安全文案，不含上游异常细节（API Key、Base URL、堆栈）；真实原因只写服务端日志。
 
@@ -188,7 +190,7 @@ curl -X POST http://127.0.0.1:5000/api/vector/query \
 
 | 状态码 | 触发条件 |
 |---|---|
-| `400` | 服务未初始化、缺少 `question` 或 `collection_name`、请求体不是 JSON 对象 |
+| `400` | 服务未初始化、缺少 `question` 或 `collection_name`、`k` 非整数或超出 `1`–`20`、请求体不是 JSON 对象 |
 | `500` | 检索失败、生成失败或未预期异常（响应带 `error` 类别码） |
 
 ## 6. 集合信息与清空
