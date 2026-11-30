@@ -5,6 +5,7 @@ import logging
 import re
 from typing import Any
 
+from backend.domain.constants import DEFAULT_TOP_K, MAX_TOP_K, MIN_TOP_K
 from backend.domain.models import SearchHit
 from backend.domain.ports import VectorStore
 
@@ -12,10 +13,10 @@ logger = logging.getLogger(__name__)
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
-MIN_TOP_K = 1
-MAX_TOP_K = 20
-DEFAULT_TOP_K = 5
-DEFAULT_MAX_RESULTS = 20
+# 三个 k 常量从领域层导出，保持既有导入路径
+# （api_integration / mcp_server / composition / tests 仍从本模块导入）。
+# 默认不额外截断：候选数已由 MAX_TOP_K 约束，只有显式调小 max_results 时才生效。
+DEFAULT_MAX_RESULTS = MAX_TOP_K
 DEFAULT_SIMILARITY_THRESHOLD = 0.5
 
 
@@ -74,7 +75,7 @@ class RetrievalService:
         *,
         namespace: str,
         filters: dict[str, Any] | None = None,
-        top_k: int = 5,
+        top_k: int = DEFAULT_TOP_K,
         filter_expression: str | None = None,
     ) -> list[SearchHit]:
         """同步检索；结构化 filters 被翻译为 Milvus 过滤表达式。"""
@@ -114,7 +115,7 @@ class RetrievalService:
         *,
         namespace: str,
         filters: dict[str, Any] | None = None,
-        top_k: int = 5,
+        top_k: int = DEFAULT_TOP_K,
     ) -> list[SearchHit]:
         """将同步向量调用卸载到线程，提供 Bale Retriever 契约。"""
         return await asyncio.to_thread(

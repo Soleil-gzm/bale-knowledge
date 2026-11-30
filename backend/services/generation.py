@@ -7,7 +7,7 @@ from backend.domain.errors import GenerationError, KnowledgeError, RetrievalErro
 from backend.domain.models import Answer
 from backend.domain.ports import AnswerGenerator
 from backend.services.abstention import ABSTAIN_ANSWER, should_abstain
-from backend.services.retrieval import RetrievalService
+from backend.services.retrieval import DEFAULT_TOP_K, RetrievalService
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +35,7 @@ class GenerationService:
         *,
         namespace: str,
         filters: dict[str, Any] | None = None,
-        top_k: int = 5,
+        top_k: int = DEFAULT_TOP_K,
         filter_expression: str | None = None,
     ) -> Answer:
         """成功返回带来源的 ``Answer``；失败抛 ``KnowledgeError`` 子类。

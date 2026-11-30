@@ -16,6 +16,7 @@ from backend.services.generation import GenerationService
 from backend.services.retrieval import (
     DEFAULT_MAX_RESULTS,
     DEFAULT_SIMILARITY_THRESHOLD,
+    DEFAULT_TOP_K,
     MAX_TOP_K,
     MIN_TOP_K,
     RetrievalService,
@@ -58,6 +59,45 @@ def test_max_results_does_not_reorder_or_expand():
     service = RetrievalService(FakeStore(hits), max_results=DEFAULT_MAX_RESULTS)
 
     assert service.search_sync("q", namespace="docs") == hits
+
+
+# --- 默认值常量唯一 & max_results 口径（漂移收尾） -------------------------
+
+def test_top_k_defaults_share_single_constant():
+    import inspect
+
+    from backend.domain.retriever import Retriever
+    from backend.domain.testing import FakeRetriever
+
+    signatures = (
+        inspect.signature(RetrievalService.search_sync),
+        inspect.signature(RetrievalService.search),
+        inspect.signature(GenerationService.answer),
+        inspect.signature(Retriever.search),
+        inspect.signature(FakeRetriever.search_sync),
+        inspect.signature(FakeRetriever.search),
+    )
+    for signature in signatures:
+        assert signature.parameters["top_k"].default == DEFAULT_TOP_K
+
+    # 默认不额外截断：候选数已由 MAX_TOP_K 约束，这是显式口径而非遗漏。
+    assert DEFAULT_MAX_RESULTS == MAX_TOP_K
+
+
+def test_no_hardcoded_top_k_defaults_in_production():
+    from pathlib import Path
+
+    backend_root = Path(__file__).resolve().parents[1] / "backend"
+    modules = (
+        "services/retrieval.py",
+        "services/generation.py",
+        "domain/retriever.py",
+        "domain/testing.py",
+        "mcp_server.py",
+    )
+    for relative in modules:
+        source = (backend_root / relative).read_text(encoding="utf-8")
+        assert "top_k: int = 5" not in source, relative
 
 
 # --- P2-2: top_k 边界校验 --------------------------------------------------

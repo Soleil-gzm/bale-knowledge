@@ -2,6 +2,7 @@
 
 from typing import Any, Iterable
 
+from .constants import DEFAULT_TOP_K
 from .models import SearchHit
 
 
@@ -18,7 +19,7 @@ class FakeRetriever:
         *,
         namespace: str,
         filters: dict[str, Any] | None = None,
-        top_k: int = 5,
+        top_k: int = DEFAULT_TOP_K,
     ) -> list[SearchHit]:
         self.calls.append({
             "query": query,
@@ -41,7 +42,7 @@ class FakeRetriever:
         *,
         namespace: str,
         filters: dict[str, Any] | None = None,
-        top_k: int = 5,
+        top_k: int = DEFAULT_TOP_K,
     ) -> list[SearchHit]:
         return self.search_sync(
             query,

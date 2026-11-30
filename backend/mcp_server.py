@@ -59,7 +59,7 @@ class RetrievalPort(Protocol):
         query: str,
         *,
         namespace: str,
-        top_k: int = 5,
+        top_k: int = DEFAULT_TOP_K,
         filter_expression: str | None = None,
     ) -> list[SearchHit]:
         ...
