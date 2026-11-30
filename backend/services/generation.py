@@ -63,6 +63,25 @@ class GenerationService:
             sources=sources,
         )
 
-    @staticmethod
-    def classify_question(question: str) -> str:
+    # 轻量启发式：只按问题措辞打标签供调用方参考，不改变检索行为。
+    # 规则取自通用问句措辞，不引用评测集内容，避免评测泄漏。
+    _IDENTIFIER_HINTS = ("错误码", "编号", "id", "err_", "版本号")
+    _COMPARISON_HINTS = ("区别", "对比", "相比", "差异", "不同", " vs ", "versus")
+    _PROCEDURE_HINTS = ("如何", "怎么", "步骤", "流程", "配置")
+    _DEFINITION_HINTS = ("是什么", "定义", "含义", "表示什么")
+
+    @classmethod
+    def classify_question(cls, question: str) -> str:
+        """按问句措辞返回问题类型；不参与检索决策，仅作标签。"""
+        text = (question or "").strip().lower()
+        if not text:
+            return "通用查询"
+        if any(hint in text for hint in cls._IDENTIFIER_HINTS):
+            return "精确编号查询"
+        if any(hint in text for hint in cls._COMPARISON_HINTS):
+            return "对比查询"
+        if any(hint in text for hint in cls._PROCEDURE_HINTS):
+            return "操作流程查询"
+        if any(hint in text for hint in cls._DEFINITION_HINTS):
+            return "事实定义查询"
         return "通用查询"
