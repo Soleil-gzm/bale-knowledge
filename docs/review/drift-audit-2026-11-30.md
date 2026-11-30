@@ -1,6 +1,6 @@
 # 设计与实现漂移审查（2026-11-30）
 
-范围：`backend/`（生产链路）、`eval/`（评测侧）、`frontend/src/`、`docs/`。审查阶段为只读；同日完成的部分修复记录见下节。
+范围：`backend/`（生产链路）、`eval/`（评测侧）、`frontend/src/`、`docs/`。审查阶段为只读；同日完成的全部修复记录见下节（含低优先级口径收尾 ⑥）。
 
 方法：分层依赖方向核对、模块引用扫描、端到端异常路径走查、文档声称与代码逐条对照、默认依赖实测。
 
@@ -8,7 +8,7 @@
 
 分层没有漂移：`backend/domain` 不 import 任何外层模块，`backend/services` 只依赖 `domain`，生产代码不 import `eval/`，`RerankVectorStore` / `HybridVectorStore` / `rrf_fuse` 只存在于评测侧。组合根 `composition.py` 是唯一的依赖装配点，没有绕过注入直接 new 适配器的情况。
 
-漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。高优先级 2 项、「错误信息安全化」1 项、「删除死代码」1 项与「Embedding 失败类别码」1 项已于同日修复，记录见下节；其余 5 项仍待处理。
+漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。高优先级 2 项、「错误信息安全化」1 项、「删除死代码」1 项与「Embedding 失败类别码」1 项已先行修复；剩余 1 项中等与 4 项低优先级「口径」问题（含收尾时补记的 MCP `openWorldHint` 文档口径）也于同日收尾，10 项全部完成，记录见下节。
 
 ## 修复记录（2026-11-30）
 
@@ -45,6 +45,16 @@
 - 理由：`IngestionError` 的类 docstring、`get_embedding()`、`code-audit.md` 的 P2-6 都已认定 Embedding 属于入库失败，只是真实写入链路漏接；且 ollama 未启动 / 模型未拉取是最常见的运维故障，应有专属类别码。选 B（改文档两分法）看似零代码，实际要同步改 `IngestionError` docstring、P2-6、`api.md:65/73`、补码表，还会留下「类型说 A、文档说 B」的新矛盾。
 - 补上 `docs/api.md:188` 错误码表中一直缺漏的 `ingestion_failed` 行（原表只有 3 个码），并把 `:65`、`:73` 的枚举改为「加载/切分/Embedding/写入统一 `ingestion_failed`」。
 - 新增 3 项测试：服务层 `store.add` 抛原始异常 → `IngestionError`（校验 `cause` 保留且不泄漏）、`KnowledgeError` 不被二次包装、HTTP 层用真实 `IngestionService` + 失败 `VectorStore` 断言 `error: ingestion_failed`。原有 `test_p2_hardening.py:221` 用 FakeIngestion 直接抛异常，绕过了 `store.add`，因此一直没覆盖真实路径。测试 223 → **226 passed, 1 skipped**。
+
+**⑥ 低优先级口径收尾**——把「实现没错、但默认值与说法容易误读」的 5 项一次对齐，均不改功能行为：
+
+- **`DEFAULT_TOP_K` 常量唯一**：新增 `backend/domain/constants.py` 存放 `MIN_TOP_K` / `MAX_TOP_K` / `DEFAULT_TOP_K`，`services/retrieval.py` 从领域层导入并沿用原有导出名（外部调用方导入路径不变）；`RetrievalService.search_sync/search`、`GenerationService.answer`、`domain/retriever.py` 协议、`domain/testing.py`、`mcp_server.py` 的 `RetrievalPort` 共 7 处默认值改为引用常量，不再硬编码 5。常量放领域层，是为了让协议签名能引用它而不反向依赖 `services`。
+- **日志配置收敛到入口**：移除 `vector_db_manager.py` 与 `api_integration.py` 的模块级 `logging.basicConfig`（import 即改宿主级别）；`backend/server.py` 的 `__main__` 与 `mcp_server.main()` 成为唯一配置点。`mcp_server.main()` 把 `load_dotenv()` 挪到 `basicConfig()` 之前，`backend/.env` 里的 `LOG_LEVEL` 现在与 shell export 一样生效（后者优先），`docs/configuration.md` / `docs/mcp.md` / `.env.example` 已注明。
+- **`max_results` 口径显式化**：`DEFAULT_MAX_RESULTS` 改为绑定 `MAX_TOP_K`（值仍为 20），把「默认配置下截断为恒等操作」写成代码意图而非遗漏；README、架构文档与 code-audit 的 P2-3 条目改为「默认不额外截断，只有显式调小或评测侧放开候选数时才生效」，不再用「真正生效」这类容易误读的说法。
+- **`clear_collection` 文案**：响应从「集合 'xxx' 已清空」改为「集合 'xxx' 已删除（下次上传会重建）」，函数 docstring、失败日志上下文、`VectorStore.clear` 契约与 README / api / quickstart / configuration / architecture / mcp 文档统一为「删除集合」（端点名保留以兼容调用方）；`tests/test_collection_lifecycle.py` 断言同步。
+- **MCP 只读标注口径**：代码一直设了 `openWorldHint=False`，但 `docs/mcp.md` 只列了另外三项；现补齐并说明「不访问开放世界，只检索本地知识库集合」，两处既有 MCP 测试断言一并补上。
+
+新增 5 项测试（默认值共享与无硬编码、`LOG_LEVEL` 加载顺序、库模块不配 root logger / 入口负责配置）；全量测试 **234 → 239 passed, 1 skipped**。
 
 ## 高：Office 上传声称支持，默认安装下必定失败（已修复）
 
@@ -107,7 +117,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 
 保留它会让后来者误以为它是加载入口，实际改这里不会影响任何行为 → 本次已删除，处理过程见修复记录 ④。
 
-## 中：默认值在多处硬编码，常量不唯一
+## 中：默认值在多处硬编码，常量不唯一（已修复）
 
 `DEFAULT_TOP_K = 5` 定义在 `backend/services/retrieval.py:17`，但同一个 5 还写在：
 
@@ -119,19 +129,19 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 
 改 `DEFAULT_TOP_K` 时，前四处不会跟着变；`MAX_TOP_K` 与 `MIN_TOP_K` 则只有一处定义，说明这不是有意为之，是遗漏。
 
-## 低：`max_results` 在生产默认配置下恒不触发
+## 低：`max_results` 在生产默认配置下恒不触发（已修复口径）
 
 `search_sync` 先按 `top_k` 取候选，再 `hits[:self.max_results]`（`retrieval.py:92-99`）。`max_results` 默认 20，而 `top_k` 上限就是 20，所以默认配置下这个截断永远是恒等操作。测试 `test_max_results_truncates_hits_after_threshold` 用 `max_results=3` + `top_k=8` 才能验证到它。
 
 语义实现本身是对的，只是 README:5 的"`max_results` 真正生效"容易让读者以为它默认在限流。
 
-## 低：模块级日志配置污染
+## 低：模块级日志配置污染（已修复）
 
 `backend/vector_db_manager.py:46` 的 `logging.basicConfig(level=logging.INFO)` 在 import 时执行（另一处 `document_loader.py:23` 已随死代码删除，见修复记录 ④）。服务端恰好想开 INFO，但 MCP（stdio）与评测 CLI import 同一模块时会被强制改级别；`backend/mcp_server.py` 自己又配了一遍日志，顺序依赖 import 先后。
 
 同一处还有顺序问题：`backend/mcp_server.py:190-195` 先用 `os.getenv("LOG_LEVEL", "INFO")` 配日志，**之后**才 `load_dotenv(backend/.env)`。因此写在 `backend/.env` 里的 `LOG_LEVEL` 不生效，只有 shell 里 export 的才生效；而同文件其余变量（如集合名）都靠 `.env` 提供。`docs/configuration.md` 的 env 总表没有区分"哪些变量必须在 shell 里设"，容易踩。
 
-## 低：`clear_collection` 的文案与实际动作
+## 低：`clear_collection` 的文案与实际动作（已修复）
 
 `clear_database()` 执行的是 `utility.drop_collection()`（`vector_db_manager.py:505-521`），集合连同索引配置一起删除，下次上传会重建。响应文案是"集合已清空"，`docs/api.md:240` 已明确写"删除整个 Milvus 集合及其中数据"，文档无错，仅文案措辞可能让人以为集合还在。
 
@@ -167,7 +177,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 | HTTP API 6 个端点 + Vue 单页对话界面 | 通，浏览器实测过 |
 | 只读 MCP server（1 个工具）+ harness 内置工具 | 双路径均实测 |
 | 评测框架：4 后端（词法 / 向量 / hybrid / +rerank）、拒答策略对比、阈值扫描 | 通，报告齐全 |
-| 测试 234 passed / 1 skipped | 通 |
+| 测试 239 passed / 1 skipped | 通 |
 
 半成品：
 
@@ -179,7 +189,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 建议的下一步顺序（按性价比，与"不过度设计"的约定一致）：
 
 1. ~~修两个高优先级漂移：Office 依赖与 `.doc` 白名单、启动 fail-fast~~ —— 已完成。
-2. ~~把 `/query` 的错误安全化推广到另外三个端点~~、~~删除 `document_loader.py`~~、~~确定 embedding 失败的 `error` 码归属~~ —— 均已完成（错误安全化补齐了 `get_database_info` 成功响应里的旁路泄漏；类别码按方案 A 包装 `store.add`）。剩余：`DEFAULT_TOP_K` 去重。
+2. ~~把 `/query` 的错误安全化推广到另外三个端点~~、~~删除 `document_loader.py`~~、~~确定 embedding 失败的 `error` 码归属~~ —— 均已完成（错误安全化补齐了 `get_database_info` 成功响应里的旁路泄漏；类别码按方案 A 包装 `store.add`）；~~剩余：`DEFAULT_TOP_K` 去重~~ —— 连同另外 4 项低优先级口径问题一并在修复记录 ⑥ 收尾。
 3. ~~查询改写实验（评测驱动）~~ —— 已完成。复核后基线在 0.50 下实为 4 条可回答漏召（其中 2 条口语化 paraphrase）；四组配置见 `eval/reports/query-rewrite.md`。LLM 在线改写救回 `p002`/`p008` 两条口语化问法但抬高整体分数、拒答失效；doc2query 是唯一净收益为正的方案，均未上移生产。
 4. 生产化（认证、异步、多租户）继续后置，除非要在面试里展示"能上线"的部分。
 
