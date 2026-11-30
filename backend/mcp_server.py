@@ -185,14 +185,18 @@ def main(
     ``container`` 供组合根注入（与 Flask 的 ``register_vector_routes`` 一致）；
     不传时才走真实 ``create_services()``，便于启动逻辑脱离外部依赖测试。
     """
+    # 先加载 backend/.env 再读 LOG_LEVEL：写在 .env 里的级别也应生效。
+    # load_dotenv 默认不覆盖已存在的进程环境变量，shell export 仍优先。
+    env_path = Path(__file__).parent / ".env"
+    load_dotenv(dotenv_path=env_path)
+
     # 所有日志走 stderr：stdio 的 stdout 属于 MCP 协议，不能有任何杂散输出。
+    # force=True 覆盖宿主可能已有的配置，避免第三方库把日志写进 stdout。
     logging.basicConfig(
         level=os.getenv("LOG_LEVEL", "INFO").upper(),
         stream=sys.stderr,
         force=True,
     )
-    env_path = Path(__file__).parent / ".env"
-    load_dotenv(dotenv_path=env_path)
 
     if container is None:
         from backend.composition import create_services

@@ -38,8 +38,7 @@ from langchain_community.document_loaders import TextLoader, CSVLoader, PyPDFLoa
 from backend.adapters.office_documents import load_docx, load_xlsx
 from pymilvus import utility, connections, Collection
 
-# 配置日志
-logging.basicConfig(level=logging.INFO)
+# 日志级别/输出由进程入口统一配置；库模块只在 import 时取 logger，不改宿主配置。
 logger = logging.getLogger(__name__)
 
 MILVUS_INDEX_PARAMS = {

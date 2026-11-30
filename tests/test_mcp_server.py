@@ -254,3 +254,31 @@ def test_main_reads_transport_from_environment(monkeypatch):
     mod.main(container=SimpleNamespace(retrieval=FakeRetrieval()))
 
     assert captured == {"transport": "sse"}
+
+
+def test_main_loads_dotenv_before_configuring_log_level(monkeypatch):
+    """backend/.env 里的 LOG_LEVEL 必须生效：load_dotenv 要先于 basicConfig。"""
+    order = []
+    captured = {}
+    monkeypatch.setattr(
+        mod,
+        "load_dotenv",
+        lambda **kw: (order.append("dotenv"), monkeypatch.setenv("LOG_LEVEL", "debug")),
+    )
+    monkeypatch.setattr(
+        mod.logging,
+        "basicConfig",
+        lambda **kw: (order.append("basicConfig"), captured.update(kw)),
+    )
+
+    class FakeServer:
+        def run(self, transport):
+            return None
+
+    monkeypatch.setattr(mod, "build_server", lambda *a, **kw: FakeServer())
+
+    mod.main(["stdio"], container=SimpleNamespace(retrieval=FakeRetrieval()))
+
+    assert order == ["dotenv", "basicConfig"]
+    assert captured["level"] == "DEBUG"
+    assert captured["stream"] is mod.sys.stderr

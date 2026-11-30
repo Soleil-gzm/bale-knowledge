@@ -58,7 +58,7 @@ pip install -r requirements-mcp.txt
 | `MCP_TRANSPORT` | `stdio` | `stdio` / `streamable-http` / `sse` |
 | `MCP_HOST` | `127.0.0.1` | http/sse 监听地址 |
 | `MCP_PORT` | `8000` | http/sse 监听端口 |
-| `LOG_LEVEL` | `INFO` | 日志级别，全部写 stderr |
+| `LOG_LEVEL` | `INFO` | 日志级别，全部写 stderr；入口先 `load_dotenv()` 再读取，故 `backend/.env` 中可覆盖（进程环境变量优先） |
 
 stdio（默认，供本地客户端拉起子进程）：
 

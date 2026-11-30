@@ -28,7 +28,7 @@ ALLOWED_UPLOAD_EXTENSIONS = {'.txt', '.md', '.pdf', '.csv', '.docx', '.xlsx'}
 LEGACY_OFFICE_EXTENSIONS = {'.doc', '.xls'}
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 
-logging.basicConfig(level=logging.INFO)
+# 日志级别/输出由进程入口统一配置；库模块只在 import 时取 logger，不改宿主配置。
 logger = logging.getLogger(__name__)
 
 

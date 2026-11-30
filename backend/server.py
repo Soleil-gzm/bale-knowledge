@@ -1,3 +1,4 @@
+import logging
 import os
 import sys
 from pathlib import Path
@@ -25,6 +26,12 @@ def create_app():
     return app
 
 if __name__ == '__main__':
+    # 日志只在进程入口配置一次；load_dotenv 已在模块顶部执行，
+    # 因此 backend/.env 里的 LOG_LEVEL 与进程环境变量都按预期生效。
+    logging.basicConfig(
+        level=os.getenv('LOG_LEVEL', 'INFO').upper(),
+        format='%(asctime)s %(levelname)s %(name)s: %(message)s',
+    )
     try:
         app = create_app()
     except StartupError as exc:

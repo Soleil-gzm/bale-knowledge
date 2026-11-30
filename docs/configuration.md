@@ -46,9 +46,11 @@ cp .env.example backend/.env
 | `MCP_TRANSPORT` | `stdio` | MCP server 传输：`stdio` / `streamable-http` / `sse` |
 | `MCP_HOST` | `127.0.0.1` | MCP http/sse 监听地址 |
 | `MCP_PORT` | `8000` | MCP http/sse 监听端口 |
-| `LOG_LEVEL` | `INFO` | MCP server 日志级别（全部写 stderr） |
+| `LOG_LEVEL` | `INFO` | Flask / MCP 进程日志级别；由入口加载 `backend/.env` 后读取，MCP 全部写 stderr |
 
-MCP 相关变量只影响 `python -m backend.mcp_server`，不影响 Flask 应用；完整用法见[只读 MCP server](mcp.md)。`MCP_*` 依赖是可选的，安装方式见 [requirements-mcp.txt](../requirements-mcp.txt)。
+日志由进程入口统一配置：`python -m backend.server` 与 `python -m backend.mcp_server` 都在 `load_dotenv()` **之后**才读取 `LOG_LEVEL` 调用 `logging.basicConfig()`，因此写在 `backend/.env` 里的级别与 shell 里 export 的级别都生效（后者优先）；`backend/` 下其余模块只取 `logger`，不会覆盖宿主日志级别。
+
+MCP 相关变量（除 `LOG_LEVEL`）只影响 `python -m backend.mcp_server`，不影响 Flask 应用；完整用法见[只读 MCP server](mcp.md)。`MCP_*` 依赖是可选的，安装方式见 [requirements-mcp.txt](../requirements-mcp.txt)。
 
 注意两处容易误判的行为：
 
