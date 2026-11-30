@@ -132,7 +132,7 @@ DASHSCOPE_API_KEY=sk-...
 | `chunk_overlap` | `50` | `VectorDatabaseManager` 构造参数 | 切分重叠 |
 | `similarity_threshold` | `0.5` | `RetrievalService` 构造参数 | 低于阈值的结果被过滤 |
 | `top_k` | 请求参数，默认 `5` | HTTP/Service | 不做范围校验，建议传正整数 |
-| `filters` | 未实现 | `RetrievalService.search_sync` | 非空结构化过滤直接抛 `NotImplementedError` |
+| `filters` | 已实现（Service 层） | `RetrievalService.search_sync` | 等值条件翻译为 Milvus 表达式（字段白名单 + 值转义，非法字段/类型拒绝）；HTTP 尚未暴露 |
 | `filter_expression` | 旧兼容路径 | HTTP 请求体 | 原样传给 Milvus 表达式，不是通用过滤语言 |
 
 如需调整切分参数，应在组合根或测试中显式构造 Manager；当前没有对应的环境变量入口。

@@ -238,7 +238,7 @@ for hit in hits:
 PY
 ```
 
-`namespace` 在当前实现中映射为 Milvus 集合名。真实 RetrievalService 暂不支持非空结构化 `filters`；如需使用旧 `filter_expression`，只能通过现有兼容入口，不应假设结构化过滤已经生效。
+`namespace` 在当前实现中映射为 Milvus 集合名。真实 `RetrievalService` 已支持结构化 `filters` 的等值匹配，会翻译为带白名单与转义的 Milvus 表达式；HTTP 接口尚未暴露 `filters`，旧 `filter_expression` 仅作兼容入口，不应假设结构化过滤已在 HTTP 生效。
 
 ## 10. 启动 Vue 前端（可选）
 

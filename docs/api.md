@@ -299,7 +299,7 @@ hits = asyncio.run(
 
 - 异步接口通过 `asyncio.to_thread` 调用同步 Milvus 客户端。
 - 独立脚本可以使用 `asyncio.run()`；**Flask 请求处理函数内不得嵌套启动事件循环**，应调用 `search_sync()`。
-- 非空 `filters` 会抛 `NotImplementedError`；当前只支持 `namespace`、`top_k` 和旧 `filter_expression`。
+- `filters` 在 Service 层已支持等值匹配：`filters_to_expression()` 将其翻译为 Milvus 表达式（字段白名单 + 值转义，非法字段或类型直接拒绝），与 `FakeRetriever` 语义对齐，也可与旧 `filter_expression` 叠加。HTTP 接口尚未暴露 `filters`，仅 Python 服务调用方可直接使用。
 - `FakeRetriever` 提供内存实现，支持 namespace 与 metadata 等值过滤，便于确定性测试。
 
 ### 8.2 返回模型

@@ -88,7 +88,7 @@ async def search(
 ) -> list[SearchHit]: ...
 ```
 
-当前真实 RetrievalService 支持 `namespace` 和 `top_k`。非空结构化 `filters` 会显式抛出 `NotImplementedError`；旧 HTTP API 的字符串 `filter_expression` 只通过兼容路径传递。`FakeRetriever` 则在内存中支持 namespace 和 metadata 等值过滤，便于确定性的契约测试。
+当前真实 `RetrievalService` 支持 `namespace`、`top_k` 和结构化 `filters`。`filters` 的等值条件由 `filters_to_expression()` 翻译为 Milvus 表达式（字段白名单 + 值转义，非法字段或类型直接拒绝），与 `FakeRetriever` 的内存等值过滤语义对齐，便于确定性的契约测试。旧 HTTP API 的字符串 `filter_expression` 仍只通过兼容路径传递，HTTP 层尚未暴露结构化 `filters`。
 
 `backend/domain/ports.py` 定义：
 
@@ -242,7 +242,7 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 - 使用扩展名白名单和安全文件名，文件写入独立临时目录。
 - 上传处理使用 `finally` 清理临时文件。
 - 集合加载异常不再自动触发整库删除。
-- 新结构化 filters 未实现时显式失败，不静默丢弃条件。
+- 结构化 `filters` 翻译为带白名单与转义的等值表达式，非法字段或类型显式拒绝，不静默丢弃条件。
 - 测试覆盖 TXT、PDF、集合清空、metadata 过滤透传和上传边界。
 
 ### 9.2 当前限制
@@ -278,7 +278,7 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 1. **持久化生命周期**：KnowledgeBase、Document、Chunk、Ingest 状态进入 SQL；原文进入 ObjectStore。
 2. **异步入库**：数据库任务表、Worker 租约、幂等键、Checkpoint、重试和版本化重建。
 3. **混合检索**：BM25 与向量候选、RRF、可选 Rerank、固定语料对照实验。
-4. **检索安全**：结构化 Metadata Filter、Namespace ACL、权限先于生成。
+4. **检索安全**：Metadata ACL 与 Namespace 隔离、权限先于生成（Service 层已支持等值 `filters`，此处指授权级过滤）。
 5. **证据回答**：TokenBudget、邻近上下文、标准化 Citation、证据不足拒答和成本追踪。
 6. **服务与部署**：在契约稳定后评估 FastAPI、独立 Worker、容器化和Compose。
 
