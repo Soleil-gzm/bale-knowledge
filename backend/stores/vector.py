@@ -1,23 +1,23 @@
-"""现有 Milvus Manager 的 VectorStore 适配器。"""
+"""MilvusGateway 的 VectorStore 适配器。"""
 
 from typing import Any
 
 from langchain_core.documents import Document
 
+from backend.adapters.milvus import MilvusGateway
 from backend.domain.models import Chunk, SearchHit
-from backend.vector_db_manager import VectorDatabaseManager
 
 
 class MilvusVectorStore:
-    def __init__(self, manager: VectorDatabaseManager):
-        self.manager = manager
+    def __init__(self, gateway: MilvusGateway):
+        self.gateway = gateway
 
     def add(self, chunks: list[Chunk], *, namespace: str) -> None:
         documents = [
             Document(page_content=chunk.content, metadata=dict(chunk.metadata))
             for chunk in chunks
         ]
-        self.manager.add_documents_to_db(documents, collection_name=namespace)
+        self.gateway.add_documents(documents, collection_name=namespace)
 
     def search(
         self,
@@ -27,7 +27,7 @@ class MilvusVectorStore:
         top_k: int,
         filter_expression: str | None = None,
     ) -> list[SearchHit]:
-        results = self.manager.search(
+        results = self.gateway.search(
             query=query,
             k=top_k,
             filter_expression=filter_expression,
@@ -36,10 +36,10 @@ class MilvusVectorStore:
         return [self._to_hit(document, score, namespace) for document, score in results]
 
     def info(self, namespace: str) -> dict[str, Any]:
-        return self.manager.get_database_info(namespace)
+        return self.gateway.info(namespace)
 
     def clear(self, namespace: str) -> bool:
-        return self.manager.clear_database(namespace)
+        return self.gateway.clear(namespace)
 
     @staticmethod
     def _to_hit(document: Document, score: float, namespace: str) -> SearchHit:

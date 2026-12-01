@@ -16,10 +16,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from backend.adapters.milvus import MilvusGateway
 from backend.adapters.ollama_embeddings import OllamaEmbeddings
+from backend.config import MilvusSettings
 from backend.domain.models import Chunk, SearchHit
 from backend.stores.vector import MilvusVectorStore
-from backend.vector_db_manager import VectorDatabaseManager
 
 _WORD = re.compile(r"[a-z0-9_]+")
 _HAN_RUN = re.compile(r"[\u4e00-\u9fff]+")
@@ -159,13 +160,13 @@ def create_milvus_store(
     dashscope_api_key: str | None = None,
 ) -> MilvusVectorStore:
     """构造真实 Milvus 后端；调用方需保证服务与 Embedding Provider 可用。"""
-    manager = VectorDatabaseManager(
+    settings = MilvusSettings.from_env(
         milvus_host=milvus_host,
         milvus_port=milvus_port,
         embedding_model=embedding_model,
         dashscope_api_key=dashscope_api_key,
     )
-    return MilvusVectorStore(manager)
+    return MilvusVectorStore(MilvusGateway(settings))
 
 
 def _embed(embeddings: OllamaEmbeddings, texts: list[str]) -> list[list[float]]:

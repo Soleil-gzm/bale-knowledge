@@ -1,6 +1,6 @@
 """本地 ollama Embedding 适配器。
 
-实现 LangChain Embeddings 接口，供主链路（VectorDatabaseManager）与评测后端复用。
+实现 LangChain Embeddings 接口，供主链路（MilvusGateway）与评测后端复用。
 走本机 ollama HTTP API，不需要外网、API Key 或 torch。
 """
 

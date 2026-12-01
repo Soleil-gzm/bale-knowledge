@@ -1,0 +1,74 @@
+"""集中读取进程环境，产出不可变的运行时配置。
+
+拆分前这些 os.getenv 散落在 VectorDatabaseManager.__init__ 里；现在只有
+composition（生产组合根）与 eval 装配调用 from_env()，其余组件只读传入的
+settings，不再各自读环境变量。
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# 与原先 manager 模块级行为一致：按包内路径加载 backend/.env。
+# 这是环境变量加载（幂等），不是日志配置；root logger 仍只由进程入口设置。
+load_dotenv(dotenv_path=Path(__file__).parent / ".env")
+
+
+@dataclass(frozen=True, slots=True)
+class MilvusSettings:
+    """生产链路与评测装配共用的一份配置快照。"""
+
+    milvus_host: str = "127.0.0.1"
+    milvus_port: str = "19530"
+    milvus_uri: str = ""
+    collection_name: str = "agent_rag"
+    embedding_model: str = "text-embedding-v1"
+    dashscope_api_key: str = ""
+    embedding_provider: str = "ollama"
+    ollama_model: str = "qwen3-embedding:0.6b"
+    ollama_base_url: str = "http://127.0.0.1:11434"
+    chunk_size: int = 500
+    chunk_overlap: int = 50
+
+    @classmethod
+    def from_env(cls, **overrides: object) -> "MilvusSettings":
+        """显式参数 > 环境变量 > 默认值。
+
+        注意 MILVUS_DB_PATH：MILVUS_URI 是 pymilvus 自己的变量，它在 import
+        阶段按 HTTP URL 解析，传本地文件路径会直接抛异常，因此不能复用。
+        chunk_size / chunk_overlap 沿用原行为，只接受显式参数，不读环境变量。
+        """
+
+        def raw(key: str, env_name: str, default: object) -> object:
+            explicit = overrides.get(key)
+            if explicit is not None:
+                return explicit
+            value = os.getenv(env_name)
+            return default if value is None else value
+
+        chunk_size = overrides.get("chunk_size")
+        chunk_overlap = overrides.get("chunk_overlap")
+
+        return cls(
+            milvus_host=str(raw("milvus_host", "MILVUS_HOST", "127.0.0.1")),
+            milvus_port=str(raw("milvus_port", "MILVUS_PORT", "19530")),
+            milvus_uri=str(raw("milvus_uri", "MILVUS_DB_PATH", "")).strip(),
+            collection_name=str(raw("collection_name", "COLLECTION_NAME", "agent_rag")),
+            embedding_model=str(raw("embedding_model", "EMBEDDING_MODEL", "text-embedding-v1")),
+            dashscope_api_key=str(raw("dashscope_api_key", "DASHSCOPE_API_KEY", "")),
+            embedding_provider=str(
+                raw("embedding_provider", "EMBEDDING_PROVIDER", "ollama")
+            ).lower(),
+            ollama_model=str(
+                raw("ollama_model", "OLLAMA_EMBEDDING_MODEL", "qwen3-embedding:0.6b")
+            ),
+            ollama_base_url=str(
+                raw("ollama_base_url", "OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+            ),
+            chunk_size=500 if chunk_size is None else int(chunk_size),
+            chunk_overlap=50 if chunk_overlap is None else int(chunk_overlap),
+        )

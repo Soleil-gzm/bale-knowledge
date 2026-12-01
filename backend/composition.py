@@ -4,8 +4,10 @@ import logging
 import os
 from dataclasses import dataclass
 
-from .adapters.legacy_documents import LegacyDocumentProcessor
+from .adapters.documents import LangChainDocumentProcessor
+from .adapters.milvus import MilvusGateway
 from .adapters.openai_generator import OpenAICompatibleGenerator
+from .config import MilvusSettings
 from .services.collections import CollectionService
 from .services.generation import GenerationService
 from .services.ingestion import IngestionService
@@ -15,7 +17,6 @@ from .services.retrieval import (
     RetrievalService,
 )
 from .stores.vector import MilvusVectorStore
-from .vector_db_manager import VectorDatabaseManager
 
 logger = logging.getLogger(__name__)
 
@@ -67,15 +68,20 @@ def create_services(
     dashscope_api_key: str | None = None,
     milvus_uri: str | None = None,
 ) -> ServiceContainer:
-    manager = VectorDatabaseManager(
+    # 配置只在这里读一次；文档链与向量链各自持有自己需要的组件，互不依赖。
+    settings = MilvusSettings.from_env(
         milvus_host=milvus_host,
         milvus_port=milvus_port,
         embedding_model=embedding_model,
         dashscope_api_key=dashscope_api_key,
         milvus_uri=milvus_uri,
     )
-    processor = LegacyDocumentProcessor(manager)
-    store = MilvusVectorStore(manager)
+    processor = LangChainDocumentProcessor(
+        chunk_size=settings.chunk_size,
+        chunk_overlap=settings.chunk_overlap,
+    )
+    gateway = MilvusGateway(settings)
+    store = MilvusVectorStore(gateway)
     retrieval = RetrievalService(
         store,
         similarity_threshold=similarity_threshold_from_env(),
