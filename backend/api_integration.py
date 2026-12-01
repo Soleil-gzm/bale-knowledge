@@ -85,7 +85,7 @@ def init_vector_system(
 ):
     """保留旧初始化入口，具体依赖仅在 composition 中组装。
 
-    失败时抛 :class:`StartupError`，不再返回 ``False``：调用方（``create_app``）
+    失败时抛 :class:StartupError，不再返回 False：调用方（create_app）
     没有能力在缺依赖时提供降级服务，静默继续只会把故障推迟到第一次请求。
     """
     global services
@@ -337,8 +337,8 @@ def internal_error(error):
 def register_vector_routes(app, service_container: ServiceContainer | None = None):
     """注册 Flask 路由，并支持从组合根注入应用服务。
 
-    未注入容器时在此初始化；初始化失败会抛 :class:`StartupError`，
-    由 ``create_app`` 的调用方终止进程。
+    未注入容器时在此初始化；初始化失败会抛 :class:StartupError，
+    由 create_app 的调用方终止进程。
     """
     global services
 

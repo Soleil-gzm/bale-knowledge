@@ -1,7 +1,7 @@
 """服务链路失败的领域异常。
 
-对外只暴露类别码 ``code`` 与安全的 ``public_message``；原始异常保存在
-``cause`` 中，仅供服务端日志使用，避免把上游 SDK 的 Key / URL / 堆栈
+对外只暴露类别码 code 与安全的 public_message；原始异常保存在
+cause 中，仅供服务端日志使用，避免把上游 SDK 的 Key / URL / 堆栈
 泄漏给调用方。
 """
 
@@ -11,8 +11,8 @@ from __future__ import annotations
 class KnowledgeError(Exception):
     """生成问答链路预期失败的基类。
 
-    ``str(exc)`` 恒为对外安全文案，Adapter 可直接回显；排查用的真实异常见
-    ``cause``。
+    str(exc) 恒为对外安全文案，Adapter 可直接回显；排查用的真实异常见
+    cause。
     """
 
     code = "internal_error"

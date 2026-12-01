@@ -20,7 +20,7 @@ class GenerationService:
         *,
         abstain_min_score: float | None = None,
     ):
-        """`abstain_min_score` 为 None 时行为不变：把空上下文交给生成器判断。
+        """abstain_min_score 为 None 时行为不变：把空上下文交给生成器判断。
 
         设置后，无命中或 top1 分数低于该值即直接拒答，不调用生成模型：
         阈值过滤解决「不相关的块」，低分底线解决「相关但证据太弱」。
@@ -38,7 +38,7 @@ class GenerationService:
         top_k: int = DEFAULT_TOP_K,
         filter_expression: str | None = None,
     ) -> Answer:
-        """成功返回带来源的 ``Answer``；失败抛 ``KnowledgeError`` 子类。
+        """成功 返回带来源的 Answer；失败 抛 KnowledgeError 子类。
 
         失败不再伪装成答案：检索与生成阶段的异常统一归一化为带类别码的
         领域异常，由 Adapter 映射为 HTTP 错误响应。

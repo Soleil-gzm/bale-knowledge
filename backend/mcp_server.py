@@ -1,10 +1,10 @@
-"""只读 MCP server：把检索能力暴露为单一 ``search_knowledge`` 工具。
+"""只读 MCP server：把检索能力暴露为单一 search_knowledge 工具。
 
-与 Flask ``/api/vector/search``、harness 内置 ``SearchKnowledgeTool`` 共用同一份
-``ServiceContainer.retrieval``，不另写检索逻辑。刻意**只**暴露只读检索：
+与 Flask /api/vector/search、harness 内置 SearchKnowledgeTool 共用同一份
+ServiceContainer.retrieval，不另写检索逻辑。刻意只暴露只读检索：
 
-- 不暴露 ``query``：生成交回调用方 Agent Loop，避免双重生成；
-- 不暴露 ``upload`` / ``clear_collection``：避免不可逆写入经协议层被触发。
+- 不暴露 query：生成交回调用方 Agent Loop，避免双重生成；
+- 不暴露 upload / clear_collection：避免不可逆写入经协议层被触发。
 
 stdio 传输时 stdout 是 JSON-RPC 协议通道，因此本模块所有日志走 stderr，
 并在初始化阶段把任何第三方 print 重定向到 stderr。
@@ -52,7 +52,7 @@ TOOL_DESCRIPTION = (
 
 
 class RetrievalPort(Protocol):
-    """``RetrievalService`` 的最小只读面，便于注入假实现做契约测试。"""
+    """RetrievalService 的最小只读面，便于注入假实现做契约测试。"""
 
     def search_sync(
         self,
@@ -119,7 +119,7 @@ def build_server(
     host: str = "127.0.0.1",
     port: int = 8000,
 ) -> FastMCP:
-    """构造只注册一个只读工具的 MCP server；``retrieval`` 由组合根注入。"""
+    """构造只注册一个只读工具的 MCP server；retrieval 由组合根注入。"""
     server = FastMCP(
         name=server_name,
         instructions=(
@@ -182,8 +182,8 @@ def main(
 ) -> None:
     """组装底座并运行 server；stdio 默认，可选 streamable-http / sse。
 
-    ``container`` 供组合根注入（与 Flask 的 ``register_vector_routes`` 一致）；
-    不传时才走真实 ``create_services()``，便于启动逻辑脱离外部依赖测试。
+    container 供组合根注入（与 Flask 的 register_vector_routes 一致）；
+    不传时才走真实 create_services()，便于启动逻辑脱离外部依赖测试。
     """
     # 先加载 backend/.env 再读 LOG_LEVEL：写在 .env 里的级别也应生效。
     # load_dotenv 默认不覆盖已存在的进程环境变量，shell export 仍优先。

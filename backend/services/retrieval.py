@@ -21,9 +21,9 @@ DEFAULT_SIMILARITY_THRESHOLD = 0.5
 
 
 def validate_top_k(value: Any) -> int:
-    """校验外部传入的 ``top_k``；非法值抛 ``ValueError``。
+    """校验外部传入的 top_k；非法值抛 ValueError。
 
-    布尔值不算整数，避免 ``True`` 被当作 ``k=1`` 静默放行。
+    布尔值不算整数，避免 True 被当作 k=1 静默放行。
     """
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError("k 必须是整数")
