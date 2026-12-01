@@ -128,7 +128,7 @@ smoke 使用固定 16 维测试 Embedding 和随机临时集合，验证写入�
 1. `backend/domain/testing.py` 的 `FakeRetriever`；
 2. `tests/test_retriever_contract.py` 的共享断言；
 3. README、[API 参考](api.md)与调用方示例；
-4. 旧兼容门面 `backend/vector_retriever.py`（如仍对外提供）。
+4. 旧兼容门面 `backend/vector_retriever.py`（只做结构转换；服务由 `ServiceContainer` 注入，契约变化在应用服务层同步即可）。
 
 ### 4.5 新增 HTTP 接口
 

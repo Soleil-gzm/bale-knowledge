@@ -1,14 +1,14 @@
 # 设计与实现漂移审查（2026-11-30）
 
-范围：`backend/`（生产链路）、`eval/`（评测侧）、`frontend/src/`、`docs/`。审查阶段为只读；同日完成的全部修复记录见下节（含低优先级口径收尾 ⑥）。
+范围：`backend/`（生产链路）、`eval/`（评测侧）、`frontend/src/`、`docs/`。审查阶段为只读；同日完成的全部修复记录见下节（含低优先级口径收尾 ⑥，以及 2026-12-01 补记的 ⑦）。
 
 方法：分层依赖方向核对、模块引用扫描、端到端异常路径走查、文档声称与代码逐条对照、默认依赖实测。
 
 ## 结论
 
-分层没有漂移：`backend/domain` 不 import 任何外层模块，`backend/services` 只依赖 `domain`，生产代码不 import `eval/`，`RerankVectorStore` / `HybridVectorStore` / `rrf_fuse` 只存在于评测侧。组合根 `composition.py` 是唯一的依赖装配点，没有绕过注入直接 new 适配器的情况。
+分层没有漂移：`backend/domain` 不 import 任何外层模块，`backend/services` 只依赖 `domain`，生产代码不 import `eval/`，`RerankVectorStore` / `HybridVectorStore` / `rrf_fuse` 只存在于评测侧。组合根 `composition.py` 是设计上的唯一依赖装配点；**但本次审查漏核了 `vector_retriever.py` 自行 `new` 一套服务的第二装配点**——当时只核对「检索逻辑是否已委托给 services」，没核对「服务实例从哪里来」。该遗漏于 2026-12-01 补查并修复，见修复记录 ⑦。
 
-漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。高优先级 2 项、「错误信息安全化」1 项、「删除死代码」1 项与「Embedding 失败类别码」1 项已先行修复；剩余 1 项中等与 4 项低优先级「口径」问题（含收尾时补记的 MCP `openWorldHint` 文档口径）也于同日收尾，10 项全部完成，记录见下节。
+漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。高优先级 2 项、「错误信息安全化」1 项、「删除死代码」1 项与「Embedding 失败类别码」1 项已先行修复；剩余 1 项中等与 4 项低优先级「口径」问题（含收尾时补记的 MCP `openWorldHint` 文档口径）也于同日收尾，10 项全部完成，记录见下节。2026-12-01 追加补记**第 11 项（高：旧门面第二组合根）**，属于本次审查的漏网项，同样已修复，见 ⑦。
 
 ## 修复记录（2026-11-30）
 
@@ -55,6 +55,15 @@
 - **MCP 只读标注口径**：代码一直设了 `openWorldHint=False`，但 `docs/mcp.md` 只列了另外三项；现补齐并说明「不访问开放世界，只检索本地知识库集合」，两处既有 MCP 测试断言一并补上。
 
 新增 5 项测试（默认值共享与无硬编码、`LOG_LEVEL` 加载顺序、库模块不配 root logger / 入口负责配置）；全量测试 **234 → 239 passed, 1 skipped**。
+
+**⑦ 补记：旧门面是第二组合根（2026-12-01，已修复）**——按方案 A「门面只做结构转换，装配交给 container」收尾：
+
+- 发现：pull 公司电脑的 2 个提交后复核「一份 retrieval 多处复用」时发现。`backend/vector_retriever.py` 构造函数把 `similarity_threshold=0.5` / `max_results=10` 写死，并自行 `new` 了 `MilvusVectorStore` / `RetrievalService` / `GenerationService` / `CollectionService` / `OpenAICompatibleGenerator`；既不读 `SIMILARITY_THRESHOLD` 与 `ABSTAIN_MIN_SCORE`，`max_results` 也与 `composition.py` 的 `DEFAULT_MAX_RESULTS = MAX_TOP_K = 20` 不一致；`search_similar_content(k=None)` 取 `top_k=10`（HTTP / MCP 是 5），`answer_question(k=5)` 又硬编码 5。
+- 审查为何漏掉：`4eeb93b refactor(compat): delegate legacy retriever to services` 只把**检索逻辑**委托给了 services，保留了自行组装的构造函数——「委托了逻辑，没委托配置」；文档同时存在 `architecture.md:237`「唯一组装点」与 `:18`「保留旧 Python 入口」两种说法，当时按「已委托」放过。
+- 影响面：全仓与上游 harness 项目扫描显示**零生产调用方**（`api_integration.py` / `mcp_server.py` / `server.py` / `eval/` / harness 均不引用），只剩 `tests/test_retrieval.py` 3 处、`QuestionClassifier` 与 `main()` 自测。属潜伏漂移：照文档用旧入口会拿到不同结果条数、忽略环境变量且永不拒答，不是已发生的线上不一致。
+- 改动：`__init__` 改为接收 `ServiceContainer | None = None`（不传则走 `create_services()`），删掉 5 处 `new`、模块级 `load_dotenv` 与 `RetrievalResult` / `_generate_answer_with_llm` / `get_statistics` 等零引用残留；两处 `k` 默认值统一引用 `DEFAULT_TOP_K`；`main()` 走 `create_services()`。门面不再暴露 `similarity_threshold` / `max_results`，阈值、上限、拒答底线一律沿用 container。
+- 测试：`test_retrieval.py` 两处构造改为注入 fake container，删掉 `VectorRetriever.__new__` 手工塞服务的 hack；新增 3 项回归——门面共享 container 服务且无自带阈值、默认构造走组合根、`ABSTAIN_MIN_SCORE` 经门面仍生效。全量测试 **239 → 242 passed, 1 skipped**。
+- **本次不解决、仍记录在案的两条技术债**：①（中）`VectorDatabaseManager` 573 行仍混合连接 / 缓存 / loader / 切分 / 检索，本方案一行未动；它已被 `MilvusVectorStore` 与 `LegacyDocumentProcessor` 隔离在 DDD 端口之下，外部无感、拆分收益递减，暂不处理。②（低）旧门面本体未退场，只从「组装 + 转换」变薄为「纯转换」；因零生产调用方，后续若要删（删文件 + 改文档）成本很低，届时再决定。
 
 ## 高：Office 上传声称支持，默认安装下必定失败（已修复）
 
@@ -177,7 +186,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 | HTTP API 6 个端点 + Vue 单页对话界面 | 通，浏览器实测过 |
 | 只读 MCP server（1 个工具）+ harness 内置工具 | 双路径均实测 |
 | 评测框架：4 后端（词法 / 向量 / hybrid / +rerank）、拒答策略对比、阈值扫描 | 通，报告齐全 |
-| 测试 239 passed / 1 skipped | 通 |
+| 测试 242 passed / 1 skipped | 通 |
 
 半成品：
 
@@ -191,5 +200,6 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 1. ~~修两个高优先级漂移：Office 依赖与 `.doc` 白名单、启动 fail-fast~~ —— 已完成。
 2. ~~把 `/query` 的错误安全化推广到另外三个端点~~、~~删除 `document_loader.py`~~、~~确定 embedding 失败的 `error` 码归属~~ —— 均已完成（错误安全化补齐了 `get_database_info` 成功响应里的旁路泄漏；类别码按方案 A 包装 `store.add`）；~~剩余：`DEFAULT_TOP_K` 去重~~ —— 连同另外 4 项低优先级口径问题一并在修复记录 ⑥ 收尾。
 3. ~~查询改写实验（评测驱动）~~ —— 已完成。复核后基线在 0.50 下实为 4 条可回答漏召（其中 2 条口语化 paraphrase）；四组配置见 `eval/reports/query-rewrite.md`。LLM 在线改写救回 `p002`/`p008` 两条口语化问法但抬高整体分数、拒答失效；doc2query 是唯一净收益为正的方案，均未上移生产。
-4. 生产化（认证、异步、多租户）继续后置，除非要在面试里展示"能上线"的部分。
+4. ~~旧门面第二组合根~~ —— 已按方案 A 收尾（⑦）；manager 职责混合（中）与旧门面退场（低）两条技术债仍在，理由见 ⑦ 末尾，不纳入本阶段。
+5. 生产化（认证、异步、多租户）继续后置，除非要在面试里展示"能上线"的部分。
 
