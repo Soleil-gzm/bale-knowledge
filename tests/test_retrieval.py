@@ -4,43 +4,39 @@ from flask import Flask
 from langchain_core.documents import Document
 
 from backend import api_integration
-from backend import vector_db_manager as manager_module
+from backend.adapters import milvus as milvus_module
+from backend.adapters.milvus import MilvusGateway
+from backend.config import MilvusSettings
 from backend.domain.models import Answer, SearchHit
 from backend.services.retrieval import RetrievalService
 from backend.stores.vector import MilvusVectorStore
-from backend.vector_db_manager import VectorDatabaseManager
 
 
-def make_manager() -> VectorDatabaseManager:
-    manager = VectorDatabaseManager.__new__(VectorDatabaseManager)
-    manager.collection_name = "docs"
-    manager.vectorstore = None
-    manager.milvus_host = "localhost"
-    manager.milvus_port = "19530"
-    manager.embeddings = object()
-    return manager
+def make_gateway() -> MilvusGateway:
+    settings = MilvusSettings(collection_name="docs")
+    return MilvusGateway(settings, embeddings=object(), connect=False)
 
 
 def test_new_collection_uses_cosine_metric(monkeypatch):
     captured = {}
     store = object()
-    monkeypatch.setattr(manager_module.utility, "has_collection", lambda name: False)
+    monkeypatch.setattr(milvus_module.utility, "has_collection", lambda name: False)
 
     def from_documents(**kwargs):
         captured.update(kwargs)
         return store
 
-    monkeypatch.setattr(manager_module.Milvus, "from_documents", from_documents)
-    manager = make_manager()
+    monkeypatch.setattr(milvus_module.Milvus, "from_documents", from_documents)
+    gateway = make_gateway()
 
-    manager.add_documents_to_db([Document(page_content="content")])
+    gateway.add_documents([Document(page_content="content")])
 
     assert captured["index_params"]["metric_type"] == "COSINE"
     assert captured["drop_old"] is False
-    assert manager.vectorstore is store
+    assert gateway.cached_store("docs") is store
 
 
-def test_manager_passes_metadata_filter_to_milvus():
+def test_gateway_passes_metadata_filter_to_milvus():
     class FakeStore:
         def __init__(self):
             self.kwargs = None
@@ -49,22 +45,22 @@ def test_manager_passes_metadata_filter_to_milvus():
             self.kwargs = kwargs
             return [(Document(page_content="matched"), 0.8)]
 
-    manager = make_manager()
-    manager.vectorstore = FakeStore()
+    gateway = make_gateway()
+    gateway.set_store("docs", FakeStore())
 
-    results = manager.search(
+    results = gateway.search(
         "query",
         filter_expression='kb_id == "docs"',
         collection_name="docs",
     )
 
     assert results[0][1] == 0.8
-    assert manager.vectorstore.kwargs["expr"] == 'kb_id == "docs"'
+    assert gateway.cached_store("docs").kwargs["expr"] == 'kb_id == "docs"'
 
 
 def test_retrieval_applies_threshold_without_hiding_filter():
     """服务层阈值过滤不遮挡过滤表达式；旧门面删除后保留等价覆盖。"""
-    class FakeManager:
+    class FakeGateway:
         def __init__(self):
             self.kwargs = None
 
@@ -75,8 +71,8 @@ def test_retrieval_applies_threshold_without_hiding_filter():
                 (Document(page_content="low"), 0.2),
             ]
 
-    manager = FakeManager()
-    service = RetrievalService(MilvusVectorStore(manager), similarity_threshold=0.5)
+    gateway = FakeGateway()
+    service = RetrievalService(MilvusVectorStore(gateway), similarity_threshold=0.5)
 
     hits = service.search_sync(
         "query",
@@ -85,7 +81,7 @@ def test_retrieval_applies_threshold_without_hiding_filter():
     )
 
     assert [(hit.content, hit.score) for hit in hits] == [("high", 0.8)]
-    assert manager.kwargs["filter_expression"] == 'kb_id == "docs"'
+    assert gateway.kwargs["filter_expression"] == 'kb_id == "docs"'
 
 
 def test_search_api_passes_metadata_filter(monkeypatch):

@@ -10,14 +10,14 @@ from backend import api_integration, composition
 
 
 def test_composition_root_shares_store_between_services(monkeypatch):
-    manager = object()
+    gateway = object()
     captured = {}
 
-    def fake_manager(**kwargs):
-        captured.update(kwargs)
-        return manager
+    def fake_gateway(settings):
+        captured["settings"] = settings
+        return gateway
 
-    monkeypatch.setattr(composition, "VectorDatabaseManager", fake_manager)
+    monkeypatch.setattr(composition, "MilvusGateway", fake_gateway)
 
     container = composition.create_services(
         milvus_host="localhost",
@@ -26,17 +26,18 @@ def test_composition_root_shares_store_between_services(monkeypatch):
         dashscope_api_key="secret",
     )
 
-    assert captured == {
-        "milvus_host": "localhost",
-        "milvus_port": "19530",
-        "embedding_model": "model",
-        "dashscope_api_key": "secret",
-        "milvus_uri": None,
-    }
-    assert container.ingestion.processor.manager is manager
+    settings = captured["settings"]
+    assert settings.milvus_host == "localhost"
+    assert settings.milvus_port == "19530"
+    assert settings.embedding_model == "model"
+    assert settings.dashscope_api_key == "secret"
+    assert container.retrieval.store.gateway is gateway
     assert container.ingestion.store is container.retrieval.store
     assert container.generation.retriever is container.retrieval
     assert container.collections.store is container.retrieval.store
+    # 文档链与向量链独立：处理器不持有 gateway，也不需要 Embedding / 连接。
+    assert not hasattr(container.ingestion.processor, "gateway")
+    assert not hasattr(container.ingestion.processor, "embeddings")
 
 
 def test_register_vector_routes_accepts_injected_services(monkeypatch):
@@ -107,7 +108,9 @@ def guarded_import(name, *args, **kwargs):
 
 builtins.__import__ = guarded_import
 from backend import api_integration
-assert "backend.vector_db_manager" not in sys.modules
+assert "backend.adapters.milvus" not in sys.modules
+assert "backend.adapters.documents" not in sys.modules
+assert "backend.config" not in sys.modules
 """
     result = subprocess.run(
         [sys.executable, "-c", code],

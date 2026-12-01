@@ -5,8 +5,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 from langchain_core.documents import Document
 
-from backend import vector_db_manager as manager_module
-from backend.vector_db_manager import VectorDatabaseManager
+from backend.adapters import milvus as milvus_module
+from backend.adapters.milvus import MilvusGateway
+from backend.config import MilvusSettings
 
 
 class FakeVectorStore:
@@ -23,19 +24,12 @@ class FakeVectorStore:
         return [(Document(page_content=self.collection_name), 0.9)]
 
 
-def make_manager():
-    manager = VectorDatabaseManager.__new__(VectorDatabaseManager)
-    manager.collection_name = "default"
-    manager.milvus_host = "localhost"
-    manager.milvus_port = "19530"
-    manager.embeddings = object()
-    return manager
+def make_gateway():
+    settings = MilvusSettings(collection_name="default")
+    return MilvusGateway(settings, embeddings=object(), connect=False)
 
 
-def test_concurrent_collections_keep_isolated_stores(monkeypatch):
-    created = {}
-    creation_lock = threading.Lock()
-
+def _patch_collection_creation(monkeypatch, created, creation_lock):
     def has_collection(name):
         with creation_lock:
             return name in created
@@ -48,19 +42,25 @@ def test_concurrent_collections_keep_isolated_stores(monkeypatch):
             created[name] = store
         return store
 
-    monkeypatch.setattr(manager_module.utility, "has_collection", has_collection)
-    monkeypatch.setattr(manager_module.Milvus, "from_documents", from_documents)
+    monkeypatch.setattr(milvus_module.utility, "has_collection", has_collection)
+    monkeypatch.setattr(milvus_module.Milvus, "from_documents", from_documents)
 
-    manager = make_manager()
+
+def test_concurrent_collections_keep_isolated_stores(monkeypatch):
+    created = {}
+    creation_lock = threading.Lock()
+    _patch_collection_creation(monkeypatch, created, creation_lock)
+
+    gateway = make_gateway()
     barrier = threading.Barrier(2)
 
     def worker(collection):
         barrier.wait()
-        manager.add_documents_to_db(
+        gateway.add_documents(
             [Document(page_content=f"doc-for-{collection}")],
-            collection_name=collection,
+            collection,
         )
-        return manager.search(f"query-{collection}", collection_name=collection)
+        return gateway.search(f"query-{collection}", collection_name=collection)
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         results = list(pool.map(worker, ["alpha", "beta"]))
@@ -70,36 +70,22 @@ def test_concurrent_collections_keep_isolated_stores(monkeypatch):
     assert [doc.page_content for doc in created["beta"].documents] == ["doc-for-beta"]
     assert results[0][0][0].page_content == "alpha"
     assert results[1][0][0].page_content == "beta"
-    assert manager.collection_name == "default", "默认集合名不应被写入操作改写"
+    assert gateway.settings.collection_name == "default", "默认集合名不应被写入操作改写"
 
 
 def test_same_collection_concurrent_writes_do_not_lose_documents(monkeypatch):
     created = {}
     creation_lock = threading.Lock()
+    _patch_collection_creation(monkeypatch, created, creation_lock)
 
-    def has_collection(name):
-        with creation_lock:
-            return name in created
-
-    def from_documents(**kwargs):
-        name = kwargs["collection_name"]
-        with creation_lock:
-            store = FakeVectorStore(name)
-            store.documents.extend(kwargs["documents"])
-            created[name] = store
-        return store
-
-    monkeypatch.setattr(manager_module.utility, "has_collection", has_collection)
-    monkeypatch.setattr(manager_module.Milvus, "from_documents", from_documents)
-
-    manager = make_manager()
+    gateway = make_gateway()
     barrier = threading.Barrier(8)
 
     def worker(index):
         barrier.wait()
-        manager.add_documents_to_db(
+        gateway.add_documents(
             [Document(page_content=str(index))],
-            collection_name="shared",
+            "shared",
         )
 
     with ThreadPoolExecutor(max_workers=8) as pool:

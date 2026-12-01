@@ -6,11 +6,13 @@ from types import SimpleNamespace
 import pytest
 from flask import Flask
 
-from backend import api_integration, vector_db_manager as manager_module
+from backend import api_integration
+from backend.adapters import milvus as milvus_module
+from backend.adapters.milvus import MilvusGateway
+from backend.config import MilvusSettings
 from backend.domain.errors import IngestionError, KnowledgeError, RetrievalError
 from backend.domain.models import Chunk
 from backend.services.ingestion import IngestionService
-from backend.vector_db_manager import VectorDatabaseManager
 
 SECRET = "milvus://127.0.0.1:19530 / E:/private/secret.db"
 
@@ -197,18 +199,15 @@ def test_upload_write_failure_returns_ingestion_failed(monkeypatch):
 
 
 def test_collection_stats_error_uses_safe_message(monkeypatch):
-    manager = VectorDatabaseManager.__new__(VectorDatabaseManager)
-    manager.collection_name = "docs"
-    manager.vectorstore = None
-    manager.milvus_host = "127.0.0.1"
-    manager.milvus_port = "19530"
+    settings = MilvusSettings(collection_name="docs")
+    gateway = MilvusGateway(settings, embeddings=object(), connect=False)
 
     def broken_has_collection(_name):
         raise RuntimeError(SECRET)
 
-    monkeypatch.setattr(manager_module.utility, "has_collection", broken_has_collection)
+    monkeypatch.setattr(milvus_module.utility, "has_collection", broken_has_collection)
 
-    info = manager.get_database_info("docs")
+    info = gateway.info("docs")
 
-    assert info["error"] == manager_module.COLLECTION_STATS_ERROR
+    assert info["error"] == milvus_module.COLLECTION_STATS_ERROR
     assert SECRET not in str(info)

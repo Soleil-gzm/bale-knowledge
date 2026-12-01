@@ -5,53 +5,53 @@ from flask import Flask
 from langchain_core.documents import Document
 
 from backend import api_integration
-from backend import vector_db_manager as manager_module
-from backend.vector_db_manager import VectorDatabaseManager
+from backend.adapters import milvus as milvus_module
+from backend.adapters.milvus import MilvusGateway
+from backend.config import MilvusSettings
 
 
-def make_manager() -> VectorDatabaseManager:
-    manager = VectorDatabaseManager.__new__(VectorDatabaseManager)
-    manager.collection_name = "current"
-    manager.vectorstore = None
-    manager.milvus_host = "localhost"
-    manager.milvus_port = "19530"
-    manager.embeddings = object()
-    return manager
+def make_gateway() -> MilvusGateway:
+    settings = MilvusSettings(
+        collection_name="current",
+        milvus_host="localhost",
+        milvus_port="19530",
+    )
+    return MilvusGateway(settings, embeddings=object(), connect=False)
 
 
 def test_schema_failure_never_drops_collection(monkeypatch):
     dropped = []
-    monkeypatch.setattr(manager_module.utility, "has_collection", lambda name: True)
-    monkeypatch.setattr(manager_module.utility, "drop_collection", dropped.append)
+    monkeypatch.setattr(milvus_module.utility, "has_collection", lambda name: True)
+    monkeypatch.setattr(milvus_module.utility, "drop_collection", dropped.append)
 
     class FailingStore:
         def add_documents(self, documents):
             raise RuntimeError("inconsistent with defined schema")
 
-    manager = make_manager()
-    manager.vectorstore = FailingStore()
+    gateway = make_gateway()
+    gateway.set_store("current", FailingStore())
 
     with pytest.raises(RuntimeError, match="inconsistent with defined schema"):
-        manager.add_documents_to_db([Document(page_content="content")])
+        gateway.add_documents([Document(page_content="content")])
 
     assert dropped == []
 
 
-def test_clear_database_only_resets_current_vectorstore(monkeypatch):
+def test_clear_only_drops_cached_store_of_target_collection(monkeypatch):
     existing = {"current", "other"}
     dropped = []
-    monkeypatch.setattr(manager_module.utility, "has_collection", lambda name: name in existing)
-    monkeypatch.setattr(manager_module.utility, "drop_collection", dropped.append)
+    monkeypatch.setattr(milvus_module.utility, "has_collection", lambda name: name in existing)
+    monkeypatch.setattr(milvus_module.utility, "drop_collection", dropped.append)
 
-    manager = make_manager()
+    gateway = make_gateway()
     current_store = object()
-    manager.vectorstore = current_store
+    gateway.set_store("current", current_store)
 
-    assert manager.clear_database("other") is True
-    assert manager.vectorstore is current_store
-    assert manager.clear_database("current") is True
-    assert manager.vectorstore is None
-    assert manager.clear_database("missing") is False
+    assert gateway.clear("other") is True
+    assert gateway.cached_store("current") is current_store
+    assert gateway.clear("current") is True
+    assert gateway.cached_store("current") is None
+    assert gateway.clear("missing") is False
     assert dropped == ["other", "current"]
 
 

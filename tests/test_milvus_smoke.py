@@ -2,11 +2,13 @@ import os
 from uuid import uuid4
 
 import pytest
+from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from backend import vector_db_manager as manager_module
-from backend.vector_db_manager import VectorDatabaseManager
+from backend.adapters import milvus as milvus_module
+from backend.adapters.documents import LangChainDocumentProcessor
+from backend.adapters.milvus import MilvusGateway
+from backend.config import MilvusSettings
 
 
 pytestmark = pytest.mark.skipif(
@@ -28,32 +30,30 @@ class ConstantEmbeddings(Embeddings):
 
 
 def test_milvus_txt_lifecycle_smoke(tmp_path):
-    manager = VectorDatabaseManager.__new__(VectorDatabaseManager)
-    manager.milvus_host = os.getenv("MILVUS_HOST", "127.0.0.1")
-    manager.milvus_port = os.getenv("MILVUS_PORT", "19530")
-    manager.collection_name = f"bale_k0_{uuid4().hex}"
-    manager.embeddings = ConstantEmbeddings()
-    manager.text_splitter = RecursiveCharacterTextSplitter(
-        chunk_size=200,
-        chunk_overlap=20,
-        length_function=len,
+    collection = f"bale_k0_{uuid4().hex}"
+    settings = MilvusSettings(
+        milvus_host=os.getenv("MILVUS_HOST", "127.0.0.1"),
+        milvus_port=os.getenv("MILVUS_PORT", "19530"),
+        collection_name=collection,
     )
-    manager.vectorstore = None
-    manager._connect_to_milvus()
+    gateway = MilvusGateway(settings, embeddings=ConstantEmbeddings())
+    processor = LangChainDocumentProcessor(chunk_size=200, chunk_overlap=20)
 
     path = tmp_path / "smoke.txt"
     path.write_text("Bale Knowledge Milvus lifecycle smoke test", encoding="utf-8")
 
     try:
-        documents = manager.load_document(str(path))
-        manager.add_documents_to_db(
-            manager.split_documents(documents), manager.collection_name
-        )
-        results = manager.search("Bale Knowledge", collection_name=manager.collection_name)
+        chunks = processor.load_and_split(str(path))
+        documents = [
+            Document(page_content=chunk.content, metadata=dict(chunk.metadata))
+            for chunk in chunks
+        ]
+        gateway.add_documents(documents, collection)
+        results = gateway.search("Bale Knowledge", collection_name=collection)
         assert results
         assert results[0][0].page_content
-        assert manager.clear_database(manager.collection_name) is True
-        assert not manager_module.utility.has_collection(manager.collection_name)
+        assert gateway.clear(collection) is True
+        assert not milvus_module.utility.has_collection(collection)
     finally:
-        if manager_module.utility.has_collection(manager.collection_name):
-            manager.clear_database(manager.collection_name)
+        if milvus_module.utility.has_collection(collection):
+            gateway.clear(collection)

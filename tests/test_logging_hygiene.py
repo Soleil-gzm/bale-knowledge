@@ -8,7 +8,10 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1] / "backend"
 def test_library_modules_do_not_configure_root_logger():
     modules = (
         "api_integration.py",
-        "vector_db_manager.py",
+        "config.py",
+        "adapters/milvus.py",
+        "adapters/documents.py",
+        "adapters/embeddings.py",
         "composition.py",
         "services/retrieval.py",
         "services/generation.py",

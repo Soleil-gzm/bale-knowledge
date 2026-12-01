@@ -9,6 +9,7 @@ from langchain_core.documents import Document
 
 from backend import api_integration
 from backend import composition
+from backend.adapters import documents as documents_module
 from backend.adapters.openai_generator import OpenAICompatibleGenerator
 from backend.domain.errors import IngestionError, KnowledgeError
 from backend.domain.models import Chunk, SearchHit
@@ -22,7 +23,6 @@ from backend.services.retrieval import (
     RetrievalService,
     validate_top_k,
 )
-from backend.vector_db_manager import VectorDatabaseManager
 
 
 class FakeStore:
@@ -198,16 +198,6 @@ def test_classification_does_not_change_retrieval_behavior():
 
 # --- P2-6: 入库失败显式化 --------------------------------------------------
 
-def _bare_manager() -> VectorDatabaseManager:
-    manager = VectorDatabaseManager.__new__(VectorDatabaseManager)
-    manager.collection_name = "docs"
-    manager.vectorstore = None
-    manager.milvus_host = "localhost"
-    manager.milvus_port = "19530"
-    manager.embeddings = object()
-    return manager
-
-
 def test_load_document_raises_ingestion_error(monkeypatch, tmp_path):
     path = tmp_path / "bad.txt"
     path.write_text("content", encoding="utf-8")
@@ -215,29 +205,25 @@ def test_load_document_raises_ingestion_error(monkeypatch, tmp_path):
     def boom(*args, **kwargs):
         raise RuntimeError("loader exploded")
 
-    monkeypatch.setattr("backend.vector_db_manager.TextLoader", boom)
-    manager = _bare_manager()
+    monkeypatch.setattr(documents_module, "TextLoader", boom)
 
     with pytest.raises(IngestionError) as exc_info:
-        manager.load_document(str(path))
+        documents_module.load_document(str(path))
 
     assert exc_info.value.code == "ingestion_failed"
     assert isinstance(exc_info.value.cause, RuntimeError)
     assert "loader exploded" not in str(exc_info.value)
 
 
-def test_split_documents_raises_instead_of_returning_original(monkeypatch):
-    manager = _bare_manager()
-
+def test_split_documents_raises_instead_of_returning_original():
     class BrokenSplitter:
         def split_documents(self, documents):
             raise RuntimeError("split failed")
 
-    manager.text_splitter = BrokenSplitter()
     original = [Document(page_content="a very long document")]
 
     with pytest.raises(IngestionError):
-        manager.split_documents(original)
+        documents_module.split_documents(original, BrokenSplitter())
 
 
 def test_upload_maps_ingestion_error_to_coded_response(monkeypatch):
@@ -290,9 +276,9 @@ def test_similarity_threshold_from_env(raw, expected, monkeypatch):
 def test_composition_passes_env_threshold_to_retrieval(monkeypatch):
     captured = {}
 
-    monkeypatch.setattr(composition, "VectorDatabaseManager", lambda **kw: object())
-    monkeypatch.setattr(composition, "LegacyDocumentProcessor", lambda m: object())
-    monkeypatch.setattr(composition, "MilvusVectorStore", lambda m: object())
+    monkeypatch.setattr(composition, "MilvusGateway", lambda settings: object())
+    monkeypatch.setattr(composition, "LangChainDocumentProcessor", lambda **kw: object())
+    monkeypatch.setattr(composition, "MilvusVectorStore", lambda gateway: object())
 
     def fake_retrieval(store, **kwargs):
         captured.update(kwargs)
