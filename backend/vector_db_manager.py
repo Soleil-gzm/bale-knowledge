@@ -14,7 +14,6 @@ Milvus (向量数据库) : 在我们当前的配置中，Milvus 本身 没有 �
 """
 
 import os
-import json
 import logging
 import threading
 from typing import List, Dict, Any, Optional, Tuple
@@ -117,8 +116,6 @@ class VectorDatabaseManager:
         # 按集合名隔离 store 缓存，避免并发请求互相覆写"当前集合"
         self._stores: Dict[str, Any] = {}
         self._stores_lock = threading.Lock()
-        # 延迟加载：不要在 __init__ 中调用 _load_existing_db，避免启动时连接未就绪或报错
-        # self._load_existing_db()
 
     def _connection_args(self) -> Dict[str, Any]:
         """传给 langchain_milvus 的连接参数：uri 优先，否则 host/port。
@@ -238,27 +235,6 @@ class VectorDatabaseManager:
             logger.error(f"连接Milvus失败: {e}")
             raise
 
-    def _load_existing_db(self):
-        """加载已存在的Milvus集合"""
-        try:
-            if utility.has_collection(self.collection_name):
-                try:
-                    self.vectorstore = Milvus(
-                        embedding_function=self.embeddings,
-                        collection_name=self.collection_name,
-                        connection_args=self._connection_args()
-                    )
-                    logger.info(f"成功加载现有Milvus集合: {self.collection_name}")
-                except Exception as e:
-                    logger.error(f"加载现有集合失败: {e}")
-                    # 不再自动删除，防止误删数据。
-                    # 如果 Schema 不兼容，将在写入时处理。
-                    self.vectorstore = None
-            else:
-                logger.info(f"未找到集合 {self.collection_name}，将在添加文档时创建")
-        except Exception as e:
-            logger.error(f"加载Milvus集合失败: {e}")
-
     def load_document(self, file_path: str) -> List[Document]:
         """按扩展名选择加载器；Office 走轻量适配器，旧版二进制格式直接拒绝。"""
         if not os.path.exists(file_path):
@@ -345,96 +321,6 @@ class VectorDatabaseManager:
         except Exception:
             logger.exception("向集合 '%s' 添加文档失败", target_collection)
             raise
-
-    def process_file(self, file_path: str, collection_name: str = None) -> bool:
-        """
-        处理单个文件：加载、切分、存储
-
-        Args:
-            file_path: 文件路径
-            collection_name: 集合名称
-
-        Returns:
-            处理是否成功
-        """
-        try:
-            logger.info(f"开始处理文件: {file_path}")
-            documents = self.load_document(file_path)
-            if not documents:
-                return False
-
-            split_docs = self.split_documents(documents)
-            self.add_documents_to_db(split_docs, collection_name)
-
-            logger.info(f"文件处理完成: {file_path}")
-            return True
-
-        except Exception as e:
-            logger.error(f"处理文件失败 {file_path}: {e}")
-            return False
-
-    def process_csv_data(self, csv_path: str,
-                         text_columns: List[str] = None,
-                         metadata_columns: List[str] = None) -> bool:
-        """
-        处理CSV数据文件
-
-        Args:
-            csv_path: CSV文件路径
-            text_columns: 需要向量化的文本列名列表
-
-        Returns:
-            处理是否成功
-        """
-        try:
-            import pandas as pd
-            df = pd.read_csv(csv_path, encoding='utf-8')
-            logger.info(f"读取CSV文件: {csv_path}, 共 {len(df)} 行数据")
-            if text_columns is None or not text_columns:
-                object_cols = [c for c in df.columns if df[c].dtype == 'object']
-                text_columns = [c for c in object_cols if not str(c).startswith('Unnamed')]
-
-            if metadata_columns is None:
-                metadata_columns = [c for c in df.columns if c not in text_columns]
-
-            documents = []
-            for idx, row in df.iterrows():
-                content_parts = []
-                metadata = {"source": csv_path, "row_index": idx}
-
-                for col in text_columns:
-                    if pd.notna(row[col]):
-                        text = str(row[col]).strip()
-                        if text:
-                            content_parts.append(f"{col}: {text}")
-
-                for col in metadata_columns:
-                    val = row.get(col)
-                    if pd.notna(val):
-                        metadata[str(col)] = str(val)
-
-                if content_parts:
-                    content = "\n".join(content_parts)
-                    doc = Document(page_content=content, metadata=metadata)
-                    documents.append(doc)
-
-            logger.info(f"构建了 {len(documents)} 个文档")
-            split_docs = self.split_documents(documents)
-            self.add_documents_to_db(split_docs)
-
-            return True
-
-        except Exception as e:
-            logger.error(f"处理CSV数据失败: {e}")
-            return False
-
-    def get_embedding(self, texts: List[str]) -> List[List[float]]:
-        """使用嵌入模型为一组文本生成嵌入向量"""
-        try:
-            return self.embeddings.embed_documents(texts)
-        except Exception as e:
-            logger.error(f"生成嵌入向量失败: {e}")
-            raise IngestionError(cause=e) from e
 
     def search(self, query: str, k: int = 5, filter_expression: str = None, collection_name: Optional[str] = None) -> List[Tuple[Document, float]]:
         """
@@ -524,50 +410,3 @@ class VectorDatabaseManager:
             logger.exception("删除Milvus集合失败: %s", target_collection)
             raise
 
-def main():
-    """测试函数"""
-    # 确保Milvus服务正在运行
-    try:
-        connections.connect("default", host="127.0.0.1", port=19530)
-        utility.get_collection_stats("agent_rag")
-        connections.disconnect("default")
-    except Exception as e:
-        logger.error("无法连接到Milvus服务，请确保您已通过 docker-compose up -d 启动了Milvus。")
-        logger.error(f"错误: {e}")
-        return
-
-    # 创建向量数据库管理器
-    db_manager = VectorDatabaseManager()
-
-    # 清空现有数据
-    print("清空现有数据库...")
-    db_manager.clear_database()
-
-    # 处理学科数据CSV文件
-    csv_path = "../data.csv"
-    if os.path.exists(csv_path):
-        print("处理CSV数据...")
-        success = db_manager.process_csv_data(csv_path)
-        if success:
-            print("CSV数据处理成功！")
-
-            # 测试搜索
-            print("\n测试搜索功能:")
-            results = db_manager.search("示例查询", k=3)
-            for i, (doc, score) in enumerate(results):
-                print(f"\n结果 {i+1} (相似度: {score:.4f}):")
-                print(f"内容: {doc.page_content[:200]}...")
-                print(f"元数据: {doc.metadata}")
-        else:
-            print("CSV数据处理失败！")
-    else:
-        print(f"未找到数据文件: {csv_path}")
-
-    # 显示数据库信息
-    print("\n数据库信息:")
-    info = db_manager.get_database_info()
-    print(json.dumps(info, indent=2, ensure_ascii=False))
-
-
-if __name__ == "__main__":
-    main()

@@ -23,7 +23,6 @@ from backend.services.retrieval import (
     validate_top_k,
 )
 from backend.vector_db_manager import VectorDatabaseManager
-from backend.vector_retriever import QuestionClassifier
 
 
 class FakeStore:
@@ -173,10 +172,6 @@ def test_classify_question_is_heuristic(question, expected):
     assert GenerationService.classify_question(question) == expected
 
 
-def test_legacy_question_classifier_delegates_to_new_logic():
-    assert QuestionClassifier.classify_question("两者的差异是什么") == "对比查询"
-
-
 def test_classification_does_not_change_retrieval_behavior():
     """分类只是标签：不同问句走同一条检索路径，参数不变。"""
     class RecordingStore(FakeStore):
@@ -243,19 +238,6 @@ def test_split_documents_raises_instead_of_returning_original(monkeypatch):
 
     with pytest.raises(IngestionError):
         manager.split_documents(original)
-
-
-def test_get_embedding_raises_instead_of_returning_empty(monkeypatch):
-    manager = _bare_manager()
-
-    class BrokenEmbeddings:
-        def embed_documents(self, texts):
-            raise RuntimeError("ollama down")
-
-    manager.embeddings = BrokenEmbeddings()
-
-    with pytest.raises(IngestionError):
-        manager.get_embedding(["text"])
 
 
 def test_upload_maps_ingestion_error_to_coded_response(monkeypatch):

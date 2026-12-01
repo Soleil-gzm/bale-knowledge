@@ -28,7 +28,8 @@ def test_txt_ingestion_loads_splits_and_stores_document(tmp_path):
 
     manager.add_documents_to_db = add_documents
 
-    assert manager.process_file(str(path), "docs") is True
+    documents = manager.load_document(str(path))
+    manager.add_documents_to_db(manager.split_documents(documents), "docs")
     assert stored["collection_name"] == "docs"
     assert len(stored["documents"]) > 1
     assert "Bale Knowledge" in stored["documents"][0].page_content

@@ -45,7 +45,10 @@ def test_milvus_txt_lifecycle_smoke(tmp_path):
     path.write_text("Bale Knowledge Milvus lifecycle smoke test", encoding="utf-8")
 
     try:
-        assert manager.process_file(str(path), manager.collection_name) is True
+        documents = manager.load_document(str(path))
+        manager.add_documents_to_db(
+            manager.split_documents(documents), manager.collection_name
+        )
         results = manager.search("Bale Knowledge", collection_name=manager.collection_name)
         assert results
         assert results[0][0].page_content
