@@ -82,7 +82,7 @@ class VectorRetriever:
         filter_expression: str = None,
         include_scores: bool = True,
     ) -> List[Tuple[Document, float]]:
-        """保留旧 `(Document, score)` 返回结构。"""
+        """保留旧 (Document, score) 返回结构。"""
         hits = self.retrieval_service.search_sync(
             query,
             namespace=collection_name,

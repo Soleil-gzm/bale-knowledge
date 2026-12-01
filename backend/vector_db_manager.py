@@ -78,7 +78,7 @@ class VectorDatabaseManager:
             embedding_provider: Embedding 提供方，ollama（默认）或 dashscope
             ollama_model: 本地 ollama embedding 模型名
             ollama_base_url: 本地 ollama 服务地址
-            milvus_uri: 以 URI 方式连接（如 milvus-lite 本地库 `xxx.db`）；设置后忽略 host/port
+            milvus_uri: 以 URI 方式连接（如 milvus-lite 本地库 xxx.db）；设置后忽略 host/port
             chunk_size: 文档切分块大小
             chunk_overlap: 文档切分重叠大小
         """

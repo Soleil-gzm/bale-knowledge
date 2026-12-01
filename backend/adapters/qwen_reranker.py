@@ -6,8 +6,8 @@
 答非所问」的候选。
 
 模型是 Qwen3-Reranker 系列（0.6B / 4B），输出 yes/no 的归一化概率，范围
-``[0, 1]``，越高越相关。依赖 ``torch`` 与 ``transformers``，权重需预先下载
-到本地目录（本项目默认 ``E:/models/Qwen3-Reranker-0.6B``），不走 ollama：
+[0, 1]，越高越相关。依赖 torch 与 transformers，权重需预先下载
+到本地目录（本项目默认 E:/models/Qwen3-Reranker-0.6B），不走 ollama：
 ollama 目前只有 embedding 接口，没有 rerank 端点，也没有官方 reranker 模型。
 """
 
@@ -22,7 +22,7 @@ DEFAULT_INSTRUCTION = "Given a web search query, retrieve relevant passages that
 class QwenReranker:
     """用 Qwen3-Reranker 对 (query, document) 成对打分。
 
-    典型用法是「召回 N 条候选 → 重排 → 取 top_k」，因此 ``score`` 一次接收
+    典型用法是「召回 N 条候选 → 重排 → 取 top_k」，因此 score 一次接收
     多条文档并批量前向，避免逐条调用。
     """
 

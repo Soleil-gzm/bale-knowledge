@@ -11,7 +11,7 @@ class DocumentProcessor(Protocol):
     ) -> list[Chunk]:
         """加载并切分内部文件路径指向的文档。
 
-        `source_name` 用于把引用里的 `source` 记为可读的原始文件名；
+        source_name 用于把引用里的 source 记为可读的原始文件名；
         未提供时退回内部路径（如服务端脚本直接调用）。
         """
         ...

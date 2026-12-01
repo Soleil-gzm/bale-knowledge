@@ -1,6 +1,6 @@
 """Office 文档解析：只处理 OOXML（.docx / .xlsx）。
 
-不引入 ``unstructured``——它需要额外的系统级依赖（libreoffice、pandoc 等），
+不引入 unstructured——它需要额外的系统级依赖（libreoffice、pandoc 等），
 与本项目「默认安装即可跑」的定位冲突。旧版二进制格式（.doc / .xls）无法
 用纯 Python 可靠解析，由上传层直接拒绝，提示另存为 OOXML。
 """
