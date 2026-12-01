@@ -65,9 +65,13 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检�
 bale-knowledge/
 ├── backend/
 │   ├── adapters/
-│   │   ├── legacy_documents.py   # 复用现有加载和切分逻辑
+│   │   ├── documents.py          # 文档加载/切分，产出 Chunk（纯本地）
+│   │   ├── embeddings.py         # Embedding 选型与启动校验
+│   │   ├── milvus.py             # Milvus 连接、集合缓存与读写网关
 │   │   ├── office_documents.py   # DOCX/XLSX 轻量解析
-│   │   └── openai_generator.py   # OpenAI-compatible 生成适配器
+│   │   ├── ollama_embeddings.py  # 本地 ollama Embedding
+│   │   ├── openai_generator.py   # OpenAI-compatible 生成适配器
+│   │   └── qwen_reranker.py      # 评测侧 reranker（可选依赖）
 │   ├── domain/
 │   │   ├── models.py             # Chunk、SearchHit、Answer
 │   │   ├── ports.py              # 文档、向量存储和生成端口
@@ -81,9 +85,9 @@ bale-knowledge/
 │   ├── stores/
 │   │   └── vector.py             # Milvus VectorStore 适配器
 │   ├── api_integration.py        # Flask HTTP Adapter
+│   ├── config.py                 # MilvusSettings：集中读取环境变量
 │   ├── mcp_server.py             # 只读 MCP server（单一 search_knowledge 工具）
 │   ├── composition.py            # 具体依赖组合根
-│   ├── vector_db_manager.py      # 现有 LangChain/Milvus 底层实现
 │   └── server.py                 # Flask 开发服务器入口
 ├── frontend/
 │   ├── src/components/RagChat.vue

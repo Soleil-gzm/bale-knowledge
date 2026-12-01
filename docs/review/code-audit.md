@@ -11,7 +11,7 @@
 - 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
   ```
   conda run -n multi-turn-task-agent python -m pytest -q
-  # 236 passed, 1 skipped（1 条 langchain-community 停用警告）
+  # 241 passed, 1 skipped（1 条 langchain-community 停用警告）
   ```
   `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
 - 范围约定：本项目定位为功能闭环、可展示的原型；认证、多租户、ACL、异步 Worker、对象存储、容器化与 CI 等生产化能力暂缓，因此 P2-1 / P2-5 / P2-8 不做。
@@ -20,7 +20,7 @@
 
 | 编号 | 状态 | 说明 |
 |---|---|---|
-| P0-2 | 已修复 | `VectorDatabaseManager` 改为按集合名隔离 store 缓存 + 锁；新增 2 项并发回归测试 |
+| P0-2 | 已修复 | 按集合名隔离 store 缓存 + 锁，新增 2 项并发回归测试；该缓存现位于 `adapters/milvus.py` 的 `MilvusGateway`（2026-12-01 拆分后） |
 | P1-1 | 已修复 | `filters` 翻译为带白名单/转义的 Milvus 表达式；共享契约测试补齐 filters 场景 |
 | P1-3 | 已修复 | 入库注入稳定 `document_id`/`chunk_id`，HTTP 响应显式暴露定位字段 |
 | P0-3 | 已消解 | 移除 HuggingFace 静默回退，`_init_embeddings` 改为失败直接抛错；默认本地 ollama（1024 维）、可选 DashScope，维度不匹配风险随回退路径删除而消解 |
@@ -50,7 +50,7 @@
 ### P0 — 影响正确性与集成
 
 **P0-2 · 多集合并发竞态（并发正确性）**
-- `vector_db_manager.py` 用单个 `self.vectorstore` + `self.collection_name` 表示"当前集合"。
+- `vector_db_manager.py`（已删除，现为 `adapters/milvus.py`）用单个 `self.vectorstore` + `self.collection_name` 表示"当前集合"。
 - `add_documents_to_db` 与 `search` 在目标集合与当前集合不同时会重新加载并覆写这两个实例字段。
 - Flask 默认多线程，两个并发请求操作不同 `collection_name` 会互相踩踏，可能把数据写入错误集合或从错误集合返回结果，且无日志。
 - 已修复：按集合名缓存 store（`_stores` + 锁），默认集合名不再被写入操作改写，`vectorstore` 保留为兼容属性。
@@ -90,7 +90,7 @@
 | P2-3 | `max_results=10` 定义后从未用于结果截断 | 已修复；默认 20 与 `MAX_TOP_K` 对齐，默认配置下为恒等操作，显式调小才截断 | `services/retrieval.py` |
 | P2-4 | `classify_question()` 恒返回"通用查询"，是占位 stub | 已修复 | `services/generation.py` |
 | P2-5 | 每次生成都新建 OpenAI client，无 timeout / max_tokens，`temperature=0.7` 偏高 | 暂缓（生产化） | `adapters/openai_generator.py` |
-| P2-6 | `load_document` / `get_embedding` 吞异常返回空列表，`split_documents` 吞异常返回原文 | 已修复；`get_embedding` 因零调用方已于 2026-12-01 删除 | `vector_db_manager.py` |
+| P2-6 | `load_document` / `get_embedding` 吞异常返回空列表，`split_documents` 吞异常返回原文 | 已修复；`get_embedding` 因零调用方已于 2026-12-01 删除；加载/切分现位于 `adapters/documents.py` | `adapters/documents.py` |
 | P2-7 | 相似度 0.5 为硬编码硬过滤阈值，未按 embedding 模型校准 📄 | 已修复（可配置，默认不变） | `services/retrieval.py` |
 | P2-8 | 前端 API Base 硬编码 `localhost:5000` 📄 | 暂缓（生产化） | `RagChat.vue` |
 | P2-9 | 系统提示允许"资料不足时用通用知识回答"，非严格知识库限定模式 📄 | 已修复（提示词层） | `openai_generator.py` |

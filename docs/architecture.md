@@ -16,6 +16,7 @@
 4. **集合显式管理**：集合清空必须由明确请求触发，不因普通 Schema 或加载异常自动删除数据。
 5. **真实检索分数**：返回 Milvus 相似度分数，不把分数或结果数量转换成答案置信度。
 6. **兼容式演进**：保留旧 Flask JSON 接口，检索与生成统一由应用服务提供；无调用方的 `VectorRetriever` 兼容门面已于 2026-12-01 删除。
+7. **配置集中、职责独立**：环境变量只由 `MilvusSettings.from_env()` 读一次；文档处理链与向量库链分别构造，互不持有对方实例。
 
 ## 3. 当前系统分层架构
 
@@ -36,16 +37,18 @@ flowchart TB
     Composition --> Generation
     Composition --> Collections
 
-    Ingestion --> Processor[LegacyDocumentProcessor]
+    Ingestion --> Processor[LangChainDocumentProcessor]
     Processor --> Loader[LangChain Loaders and Splitter]
     Ingestion --> VectorPort[VectorStore Port]
     Retrieval --> VectorPort
     Collections --> VectorPort
     VectorPort --> MilvusAdapter[MilvusVectorStore]
-    MilvusAdapter --> Manager[VectorDatabaseManager]
-    Loader --> Manager
-    Manager --> Embedding[Embedding Provider]
-    Manager --> Milvus[(Milvus)]
+    MilvusAdapter --> Gateway[MilvusGateway]
+    Gateway --> Embedding[Embedding Provider]
+    Gateway --> Milvus[(Milvus)]
+    Composition --> Settings[MilvusSettings]
+    Settings --> Processor
+    Settings --> Gateway
 
     Generation --> Retrieval
     Generation --> Generator[OpenAICompatibleGenerator]
@@ -57,12 +60,12 @@ flowchart TB
 | 层 | 当前组件 | 依赖规则 |
 |---|---|---|
 | 展示层 | Vue `RagChat.vue` | 通过 HTTP 调用后端，不直接访问 Milvus |
-| HTTP Adapter | Flask Blueprint、请求校验、DTO 序列化 | 只调用应用服务，不导入 Milvus Manager |
-| 组合根 | `composition.py` | 唯一创建具体 Manager、Adapter 和 Service 的位置 |
+| HTTP Adapter | Flask Blueprint、请求校验、DTO 序列化 | 只调用应用服务，不导入 Milvus 网关 |
+| 组合根 | `composition.py` | 唯一读取配置、创建 Gateway / Adapter / Service 的位置 |
 | 领域层 | `Chunk`、`SearchHit`、`Answer`、Retriever、Ports | 仅使用 Python 标准库 |
 | 应用服务层 | Ingestion、Retrieval、Generation、Collection | 只依赖领域模型和端口 |
-| 外部适配层 | LegacyDocumentProcessor、MilvusVectorStore、OpenAICompatibleGenerator | 封装 LangChain、Milvus 和模型 SDK |
-| 底层实现 | `VectorDatabaseManager` | 保留现有加载、切分、写入、检索和集合操作 |
+| 外部适配层 | LangChainDocumentProcessor、MilvusVectorStore、MilvusGateway、OpenAICompatibleGenerator | 封装 LangChain、Milvus 和模型 SDK |
+| 配置 | `backend/config.py` 的 `MilvusSettings` | 环境变量只在这里读一次，组件只读传入的不可变快照 |
 
 ## 4. 模块划分与核心组件
 
@@ -111,8 +114,9 @@ Service 可在不启动 Flask 的情况下直接实例化。测试通过内存�
 
 ### 4.3 外部适配器
 
-- `LegacyDocumentProcessor` 调用现有 Manager 的 `load_document()` 和 `split_documents()`，并将 LangChain Document 转为 `Chunk`。
-- `MilvusVectorStore` 完成 `Chunk → Document` 和 `Document + score → SearchHit` 转换，同时委托集合操作。
+- `LangChainDocumentProcessor`（`adapters/documents.py`）独立完成加载、切分与 `Chunk` 定位元数据注入；纯本地，不需要 Embedding 或 Milvus 连接。
+- `MilvusGateway`（`adapters/milvus.py`）负责连接参数、Embedding 校验、按集合隔离的 store 缓存与原生读写；`MilvusVectorStore` 只做 `Chunk` / `Document` / `SearchHit` 转换。
+- `build_embeddings()`（`adapters/embeddings.py`）按 `MilvusSettings` 选型并在启动时验证，失败直接抛错、不静默回退到外网模型。
 - `OpenAICompatibleGenerator` 封装 API Key、Base URL、模型名称与提示词；生成失败抛 `GenerationError`，上游异常细节不外泄。
 
 ## 5. 数据流设计
@@ -124,8 +128,9 @@ sequenceDiagram
     participant U as Client
     participant A as Flask Adapter
     participant I as IngestionService
-    participant P as LegacyDocumentProcessor
+    participant P as LangChainDocumentProcessor
     participant V as MilvusVectorStore
+    participant G as MilvusGateway
     participant M as Milvus
 
     U->>A: multipart file + collection_name
@@ -135,8 +140,10 @@ sequenceDiagram
     I->>P: load_and_split(path)
     P-->>I: Chunk[]
     I->>V: add(chunks, namespace)
-    V->>M: Embedding + upsert
-    M-->>V: 写入完成
+    V->>G: add_documents(Document[])
+    G->>M: Embedding + upsert
+    M-->>G: 写入完成
+    G-->>V: 完成
     V-->>I: 完成
     I-->>A: Chunk 数
     A-->>U: 集合信息和上传结果
@@ -152,7 +159,7 @@ query + collection_name + k
 → Flask Adapter 或独立 Python 调用
 → RetrievalService
 → MilvusVectorStore.search
-→ VectorDatabaseManager.search
+→ MilvusGateway.search
 → COSINE 向量检索
 → SearchHit[]
 → 阈值过滤（默认 0.5，可用 `SIMILARITY_THRESHOLD` 覆盖）
@@ -233,7 +240,7 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 
 ### 8.5 ServiceContainer
 
-`composition.py` 是替换实现的唯一组装点。Flask 测试可以注入轻量 Service fakes，独立 Python 调用方也可以直接构造 Service，而不依赖全局单例。旧兼容门面 `VectorRetriever` 因零调用方已于 2026-12-01 删除，不再存在第二个装配点（见 `drift-audit-2026-11-30.md` 修复记录 ⑦⑧）。
+`composition.py` 是替换实现的唯一组装点，也是唯一读取环境变量的地方：先构造 `MilvusSettings`，再分别装配文档链（`LangChainDocumentProcessor`）与向量链（`MilvusGateway` → `MilvusVectorStore`），两条链互不持有对方实例。Flask 测试可以注入轻量 Service fakes，独立 Python 调用方也可以直接构造 Service，而不依赖全局单例。旧兼容门面 `VectorRetriever` 因零调用方已于 2026-12-01 删除，不再存在第二个装配点（见 `drift-audit-2026-11-30.md` 修复记录 ⑦⑧）；同日把 `VectorDatabaseManager` 拆为上述四个组件，见 ⑨。
 
 ## 9. 安全与可靠性设计
 
@@ -266,7 +273,8 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 | 领域独立导入 | 屏蔽 Flask、Milvus、LangChain、OpenAI 后导入领域与 Service |
 | Retriever 契约 | Fake 与真实 RetrievalService 共享 namespace、Top-K、顺序和空结果用例 |
 | Service 单元测试 | 入库、阈值、生成、异常和集合委托 |
-| Adapter 测试 | Chunk/Document/SearchHit 转换和配置传递 |
+| Adapter 测试 | Chunk/Document/SearchHit 转换、配置传递与集合生命周期 |
+| 架构拆分回归 | 配置集中、两链独立、文档链不加载 Milvus SDK、Gateway 可无网络构造 |
 | Flask 契约回归 | 上传、search、query、collection_info、clear_collection |
 | 文档格式 | TXT、PDF 上传及切分 |
 | Milvus smoke | 显式 `MILVUS_INTEGRATION=1` 后验证临时集合完整生命周期 |

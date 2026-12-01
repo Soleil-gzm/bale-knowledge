@@ -1,14 +1,14 @@
 # 设计与实现漂移审查（2026-11-30）
 
-范围：`backend/`（生产链路）、`eval/`（评测侧）、`frontend/src/`、`docs/`。审查阶段为只读；同日完成的全部修复记录见下节（含低优先级口径收尾 ⑥，以及 2026-12-01 补记的 ⑦⑧）。
+范围：`backend/`（生产链路）、`eval/`（评测侧）、`frontend/src/`、`docs/`。审查阶段为只读；同日完成的全部修复记录见下节（含低优先级口径收尾 ⑥，以及 2026-12-01 补记的 ⑦⑧⑨）。
 
 方法：分层依赖方向核对、模块引用扫描、端到端异常路径走查、文档声称与代码逐条对照、默认依赖实测。
 
 ## 结论
 
-分层没有漂移：`backend/domain` 不 import 任何外层模块，`backend/services` 只依赖 `domain`，生产代码不 import `eval/`，`RerankVectorStore` / `HybridVectorStore` / `rrf_fuse` 只存在于评测侧。组合根 `composition.py` 是设计上的唯一依赖装配点；**但本次审查漏核了 `vector_retriever.py` 自行 `new` 一套服务的第二装配点**——当时只核对「检索逻辑是否已委托给 services」，没核对「服务实例从哪里来」。该遗漏于 2026-12-01 补查：先收敛为 container 注入（⑦），随后删除旧门面（⑧）；现 `composition.py` 为唯一装配点。
+分层没有漂移：`backend/domain` 不 import 任何外层模块，`backend/services` 只依赖 `domain`，生产代码不 import `eval/`，`RerankVectorStore` / `HybridVectorStore` / `rrf_fuse` 只存在于评测侧。组合根 `composition.py` 是设计上的唯一依赖装配点；**但本次审查漏核了 `vector_retriever.py` 自行 `new` 一套服务的第二装配点**——当时只核对「检索逻辑是否已委托给 services」，没核对「服务实例从哪里来」。该遗漏于 2026-12-01 补查：先收敛为 container 注入（⑦），随后删除旧门面（⑧）；现 `composition.py` 为唯一装配点。同日又把 `VectorDatabaseManager` 拆为配置 / Embedding / 文档 / 向量库四个组件，文档链与向量链不再共享实例（⑨）。
 
-漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。高优先级 2 项、「错误信息安全化」1 项、「删除死代码」1 项与「Embedding 失败类别码」1 项已先行修复；剩余 1 项中等与 4 项低优先级「口径」问题（含收尾时补记的 MCP `openWorldHint` 文档口径）也于同日收尾，10 项全部完成，记录见下节。2026-12-01 追加补记**第 11 项（高：旧门面第二组合根）**，属于本次审查的漏网项，同样已修复，见 ⑦；同日另完成一次主动清理（删除门面与 manager 零调用职责），见 ⑧。
+漂移集中在**「策略只落实了一半」**和**「声称的能力缺依赖/缺测试」**两类，共 10 项（高 2 / 中 4 / 低 4），其中 2 项会直接让用户踩到。高优先级 2 项、「错误信息安全化」1 项、「删除死代码」1 项与「Embedding 失败类别码」1 项已先行修复；剩余 1 项中等与 4 项低优先级「口径」问题（含收尾时补记的 MCP `openWorldHint` 文档口径）也于同日收尾，10 项全部完成，记录见下节。2026-12-01 追加补记**第 11 项（高：旧门面第二组合根）**，属于本次审查的漏网项，同样已修复，见 ⑦；同日另完成两次主动清理（删除门面与 manager 零调用职责见 ⑧，按方案 A 拆分 manager 见 ⑨）。
 
 ## 修复记录（2026-11-30）
 
@@ -63,7 +63,7 @@
 - 影响面：全仓与上游 harness 项目扫描显示**零生产调用方**（`api_integration.py` / `mcp_server.py` / `server.py` / `eval/` / harness 均不引用），只剩 `tests/test_retrieval.py` 3 处、`QuestionClassifier` 与 `main()` 自测。属潜伏漂移：照文档用旧入口会拿到不同结果条数、忽略环境变量且永不拒答，不是已发生的线上不一致。
 - 改动：`__init__` 改为接收 `ServiceContainer | None = None`（不传则走 `create_services()`），删掉 5 处 `new`、模块级 `load_dotenv` 与 `RetrievalResult` / `_generate_answer_with_llm` / `get_statistics` 等零引用残留；两处 `k` 默认值统一引用 `DEFAULT_TOP_K`；`main()` 走 `create_services()`。门面不再暴露 `similarity_threshold` / `max_results`，阈值、上限、拒答底线一律沿用 container。
 - 测试：`test_retrieval.py` 两处构造改为注入 fake container，删掉 `VectorRetriever.__new__` 手工塞服务的 hack；新增 3 项回归——门面共享 container 服务且无自带阈值、默认构造走组合根、`ABSTAIN_MIN_SCORE` 经门面仍生效。全量测试 **239 → 242 passed, 1 skipped**。
-- **后续处理**：这两条剩余技术债随即在同日的清理（⑧）中收尾——旧门面直接删除；manager 里零调用的旧入口与演示 `main()` 删除，但结构性职责拆分仍不做（理由见 ⑧）。
+- **后续处理**：这两条剩余技术债随即在同日的清理（⑧）中收尾——旧门面直接删除；manager 里零调用的旧入口与演示 `main()` 删除。结构性职责拆分随后在 ⑨ 按方案 A 完成。
 
 **⑧ 清理：删除旧门面与 manager 零调用职责（2026-12-01，已删除）**——在 ⑦ 收敛装配后，按「不需要就删」把两条剩余技术债清到最小：
 
@@ -71,8 +71,25 @@
 - 测试迁移：`test_retrieval.py` 删掉 4 条门面用例，把「阈值过滤不遮挡过滤表达式」改为直接测 `RetrievalService` + `MilvusVectorStore`（保留等价覆盖）；`test_p2_hardening.py` 删掉 `QuestionClassifier` 委托用例（`test_classify_question_is_heuristic` 已直接覆盖 `GenerationService.classify_question`）。
 - `VectorDatabaseManager` 删除 5 处零调用旧入口：`_load_existing_db()`（`__init__` 里的调用早已注释）、`process_file()`、`process_csv_data()`、`get_embedding()`、模块自带 `main()` 演示脚本；随之删掉只为 `main()` 存在的 `import json` 与 `__init__` 里的两行注释。文件 **573 → 412 行**，方法 19 → 15。
 - 两处仍用 `process_file()` 的测试改为显式走生产同款三步（`load_document` → `split_documents` → `add_documents_to_db`）：`test_document_ingestion.py` 与 `test_milvus_smoke.py`；`test_p2_hardening.py` 里针对 `get_embedding` 的回归用例一并删除。
-- **边界**：manager 仍混合连接 / 缓存 / loader / 切分 / 检索五类职责，但剩下的都是被 `MilvusVectorStore` 与 `LegacyDocumentProcessor` 实际调用的，删无可删；真正拆成独立组件属于结构性重构，外部无感、收益递减，仍不纳入本阶段。
+- **边界（当时）**：manager 仍混合连接 / 缓存 / loader / 切分 / 检索五类职责，但剩下的都是被实际调用的，删无可删；从调用方视角看外部无感、收益递减，故 ⑧ 未做结构性拆分。该判断在 ⑨ 中按构造视角修正并完成拆分。
 - 文档：README 目录树、architecture 原则 6 / 4.3 / 8.5 / 测试覆盖表、development 4.4、code-audit 的 P2-6 与测试基线同步。测试 **242 → 236 passed, 1 skipped**（-6 条门面/死方法专属用例，无覆盖损失：等价路径由服务层测试承接）。
+
+**⑨ 拆分 manager：配置集中、两条链独立（2026-12-01，方案 A）**——⑧ 之后 manager 仍有 412 行 / 15 个方法，混合配置读取、连接、Embedding 校验、文档解析切分、集合缓存与读写。从**构造视角**复核发现三个真实缺陷，上一阶段「外部无感、收益递减」的判断只覆盖了调用方视角，本次修正：
+
+- `load_document()` 是纯本地操作，却挂在「构造时必须连 ollama（还会真发一次 `embed_query("test")`）+ 连 Milvus」的类上；想单独复用只能 `VectorDatabaseManager.__new__()` 绕过构造，全仓 15 处这种 hack。
+- `composition` 把**同一个实例**同时注入两个适配器，文档处理器因此隐式依赖 embeddings 与连接状态。
+- 外部装配不止生产一处：`eval/backends.create_milvus_store()` 也直接构造 manager。
+
+改动（`domain/ports.py` 与 `services/` 一行未改）：
+
+- 新增 `backend/config.py`：`MilvusSettings`（frozen dataclass）+ `from_env()` 集中读取全部环境变量；组件只读传入的快照，不再各自 `os.getenv`。
+- 新增 `backend/adapters/embeddings.py`：`build_embeddings(settings)` 负责选型与启动验证，失败直接抛错、不静默回退外网模型。
+- 新增 `backend/adapters/documents.py`：`load_document` / `split_documents` 与 `LangChainDocumentProcessor`（直接实现 `DocumentProcessor` 端口，产出 `Chunk`）；纯本地，构造不需要 Embedding 或 Milvus 连接。
+- 新增 `backend/adapters/milvus.py`：`MilvusGateway` 负责连接参数、Embedding、按集合隔离的 store 缓存与原生 add/search/info/clear；提供 `set_store` / `cached_store` 供测试注入，构造支持 `embeddings=` 与 `connect=False`。
+- `stores/vector.py` 改持 `MilvusGateway`；`composition.create_services()` 先构造 `MilvusSettings`，再装配两条独立链；`eval/backends.create_milvus_store()` 同步；删除 `vector_db_manager.py` 与 `adapters/legacy_documents.py`。
+- 测试：约 10 个文件改造，清除全部 `__new__` hack 与类方法 monkeypatch；`FakeManager` 拆为 `FakeGateway`；`test_composition` 子进程断言改为检查 `backend.adapters.milvus` / `documents` / `config` 不被 Flask Adapter 间接加载；`test_logging_hygiene` 改用新模块名；新增 `tests/test_architecture_split.py` 5 项回归（配置集中、Gateway 可无网络构造、文档链独立、两链不共享实例、文档模块不加载 Milvus SDK）。全量测试 **236 → 241 passed, 1 skipped**。
+- 文档：README 目录树、architecture（原则 7 / 分层图 / 3.1 表 / 4.3 / 5.1 / 5.2 / 8.5 / 10）、configuration、development、code-audit 同步。
+- **边界**：不做 `CollectionGateway` 领域端口（方案 C）——`services/` 本就不接触 LangChain `Document`，多一层隔离收益很小；生产化能力仍按原计划后置。至此 ⑧ 记录的两条剩余技术债（manager 职责混合、旧门面未退场）全部闭环。
 
 ## 高：Office 上传声称支持，默认安装下必定失败（已修复）
 
@@ -195,7 +212,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 | HTTP API 6 个端点 + Vue 单页对话界面 | 通，浏览器实测过 |
 | 只读 MCP server（1 个工具）+ harness 内置工具 | 双路径均实测 |
 | 评测框架：4 后端（词法 / 向量 / hybrid / +rerank）、拒答策略对比、阈值扫描 | 通，报告齐全 |
-| 测试 236 passed / 1 skipped | 通 |
+| 测试 241 passed / 1 skipped | 通 |
 
 半成品：
 
@@ -209,6 +226,6 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 1. ~~修两个高优先级漂移：Office 依赖与 `.doc` 白名单、启动 fail-fast~~ —— 已完成。
 2. ~~把 `/query` 的错误安全化推广到另外三个端点~~、~~删除 `document_loader.py`~~、~~确定 embedding 失败的 `error` 码归属~~ —— 均已完成（错误安全化补齐了 `get_database_info` 成功响应里的旁路泄漏；类别码按方案 A 包装 `store.add`）；~~剩余：`DEFAULT_TOP_K` 去重~~ —— 连同另外 4 项低优先级口径问题一并在修复记录 ⑥ 收尾。
 3. ~~查询改写实验（评测驱动）~~ —— 已完成。复核后基线在 0.50 下实为 4 条可回答漏召（其中 2 条口语化 paraphrase）；四组配置见 `eval/reports/query-rewrite.md`。LLM 在线改写救回 `p002`/`p008` 两条口语化问法但抬高整体分数、拒答失效；doc2query 是唯一净收益为正的方案，均未上移生产。
-4. ~~旧门面第二组合根~~ —— 已按方案 A 收尾（⑦），随后删除门面并清理 manager 零调用职责（⑧）；仅剩「manager 结构性职责拆分」仍后置，理由见 ⑧。
+4. ~~旧门面第二组合根~~ —— 已按方案 A 收尾（⑦），随后删除门面并清理 manager 零调用职责（⑧），最后按方案 A 把 manager 拆为配置 / Embedding / 文档 / 向量库四个组件（⑨）；审查发现的 10 项与补记 3 项全部闭环。
 5. 生产化（认证、异步、多租户）继续后置，除非要在面试里展示"能上线"的部分。
 

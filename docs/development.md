@@ -36,9 +36,9 @@ LangChain · Milvus · OpenAI SDK
 
 1. `backend/domain` 只使用 Python 标准库，不得导入 Flask、Milvus、LangChain 或 OpenAI SDK。
 2. `backend/services` 只依赖领域模型与端口，不导入具体适配器或外部 SDK。
-3. 外部 SDK 只出现在 `backend/adapters`、`backend/stores` 与 `backend/vector_db_manager.py`。
-4. Flask Adapter 只做请求校验、DTO 序列化与服务调用，不直接导入 Milvus Manager。
-5. 具体实现只在 [`backend/composition.py`](../backend/composition.py) 组装；不要在模块内创建全局单例。
+3. 外部 SDK 只出现在 `backend/adapters`、`backend/stores`；`backend/config.py` 只依赖标准库与 python-dotenv。
+4. Flask Adapter 只做请求校验、DTO 序列化与服务调用，不直接导入 Milvus 网关或文档适配器。
+5. 具体实现只在 [`backend/composition.py`](../backend/composition.py) 组装；环境变量只由 `MilvusSettings.from_env()` 读一次，组件不自行读环境变量，也不要在模块内创建全局单例。
 
 领域层与 Service 的独立导入由 `tests/test_domain_contracts.py` 通过屏蔽外部模块的子进程检查强制执行。
 
@@ -74,14 +74,16 @@ smoke 使用固定 16 维测试 Embedding 和随机临时集合，验证写入�
 | `tests/test_domain_contracts.py` | 领域/服务在无框架、无 SDK 环境下可导入；`FakeRetriever` 契约 |
 | `tests/test_retriever_contract.py` | Fake 与真实 `RetrievalService` 共享 namespace、Top-K、顺序与空结果用例 |
 | `tests/test_services.py` | 入库编排、写入失败包装为 `IngestionError`、阈值、生成、异常与集合委托 |
-| `tests/test_document_ingestion.py` | 文档加载、切分与空内容行为 |
+| `tests/test_document_ingestion.py` | 文档加载与切分（纯本地链路，不需要向量库） |
 | `tests/test_office_documents.py` | DOCX/XLSX 适配器：正文抽取、空文档、多工作表与空行跳过 |
-| `tests/test_adapters.py` | Chunk/Document/SearchHit 转换与配置传递 |
-| `tests/test_composition.py` | 组合根装配与依赖替换 |
+| `tests/test_adapters.py` | 文档处理器元数据注入、Chunk/Document/SearchHit 转换与 Gateway 委托 |
+| `tests/test_composition.py` | 组合根装配、依赖替换与 Flask Adapter 不加载 Milvus SDK |
+| `tests/test_architecture_split.py` | 配置集中、两链独立、Gateway 可无网络构造、文档模块不加载 Milvus SDK |
 | `tests/test_api_uploads.py` | Flask 上传边界：扩展名、大小、临时文件清理 |
-| `tests/test_collection_lifecycle.py` | Flask 集合信息与清空语义 |
-| `tests/test_retrieval.py` | 检索适配与阈值行为 |
+| `tests/test_collection_lifecycle.py` | 集合缓存与删除语义、Flask 集合信息与清空 |
+| `tests/test_retrieval.py` | 检索适配、COSINE 索引参数与阈值行为 |
 | `tests/test_collection_isolation.py` | 多集合并发隔离，避免 store 缓存互相踩踏 |
+| `tests/test_milvus_lite.py` | `MILVUS_DB_PATH` 连接参数与 milvus-lite 分支 |
 | `tests/test_eval.py` | 评测指标、阈值过滤复用与后端确定性 |
 | `tests/test_embedding_provider.py` | Embedding provider 配置、校验与不回退 |
 | `tests/test_api_query.py` | `/query` 成功响应、三类失败、参数与非 JSON 请求 |
@@ -127,7 +129,8 @@ smoke 使用固定 16 维测试 Embedding 和随机临时集合，验证写入�
 
 1. `backend/domain/testing.py` 的 `FakeRetriever`；
 2. `tests/test_retriever_contract.py` 的共享断言；
-3. README、[API 参考](api.md)与调用方示例。
+3. README、[API 参考](api.md)与调用方示例；
+4. 若配置读取或装配链同时变化，同步 `backend/config.py` 的 `MilvusSettings` 与 `tests/test_architecture_split.py` 的架构回归。
 
 ### 4.5 新增 HTTP 接口
 

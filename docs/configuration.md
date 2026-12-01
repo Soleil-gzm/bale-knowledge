@@ -6,7 +6,7 @@
 
 应用通过 `python-dotenv` 读取 **`backend/.env`**，不是项目根目录的 `.env`：
 
-- [`backend/server.py`](../backend/server.py)、[`backend/api_integration.py`](../backend/api_integration.py)、[`backend/vector_db_manager.py`](../backend/vector_db_manager.py) 和 [`backend/mcp_server.py`](../backend/mcp_server.py) 都按包内路径加载该文件。
+- [`backend/server.py`](../backend/server.py)、[`backend/api_integration.py`](../backend/api_integration.py)、[`backend/config.py`](../backend/config.py) 和 [`backend/mcp_server.py`](../backend/mcp_server.py) 都按包内路径加载该文件；其中 `config.py` 的 `MilvusSettings.from_env()` 是环境变量的唯一读取点。
 - `load_dotenv()` 默认不覆盖已存在的进程环境变量，因此优先级为：
 
 ```text
@@ -30,7 +30,7 @@ cp .env.example backend/.env
 | `MILVUS_HOST` | `127.0.0.1` | Milvus 主机 |
 | `MILVUS_PORT` | `19530` | Milvus gRPC 端口 |
 | `MILVUS_DB_PATH` | 空 | 设置后改为 URI 连接并忽略 `MILVUS_HOST`/`MILVUS_PORT`；填本地文件路径即使用 milvus-lite（如 `./data/milvus-lite.db`） |
-| `COLLECTION_NAME` | `agent_rag` | `VectorDatabaseManager` 的默认集合名 |
+| `COLLECTION_NAME` | `agent_rag` | `MilvusSettings.collection_name`，Gateway 的默认集合名 |
 | `EMBEDDING_PROVIDER` | `ollama` | Embedding 提供方：`ollama`（本地）或 `dashscope` |
 | `OLLAMA_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | 本地 ollama Embedding 模型（1024 维） |
 | `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | 本地 ollama 服务地址 |
@@ -133,8 +133,8 @@ DASHSCOPE_API_KEY=sk-...
 
 | 参数 | 当前值 | 位置 | 说明 |
 |---|---|---|---|
-| `chunk_size` | `500` | `VectorDatabaseManager` 构造参数 | 递归切分块大小 |
-| `chunk_overlap` | `50` | `VectorDatabaseManager` 构造参数 | 切分重叠 |
+| `chunk_size` | `500` | `LangChainDocumentProcessor` 构造参数 | 递归切分块大小 |
+| `chunk_overlap` | `50` | `LangChainDocumentProcessor` 构造参数 | 切分重叠 |
 | `similarity_threshold` | `0.5` | `RetrievalService` 构造参数 | 低于阈值的结果被过滤；生产入口读 `SIMILARITY_THRESHOLD`，评测直接注入 |
 | `abstain_min_score` | `None` | `GenerationService` 构造参数 | 低分拒答底线；生产入口读 `ABSTAIN_MIN_SCORE`，评测用同一 `should_abstain()` |
 | `top_k` | 请求参数，默认 `5` | HTTP/Service | 校验 `1`–`20` 的整数，非整数或越界返回 400；MCP 复用同一组常量 |
