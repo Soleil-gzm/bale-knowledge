@@ -1,43 +1,18 @@
-"""旧向量检索入口的兼容门面；新代码应直接使用应用服务。"""
+"""旧向量检索入口的兼容门面；新代码应直接使用应用服务。
 
-import logging
+门面只负责 Document / AnswerResult 的结构转换，服务实例一律来自
+composition.create_services()，避免在此处出现第二个组合根导致检索口径漂移。
+"""
+
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Dict, List, Tuple
+from typing import List, Tuple
 
-from dotenv import load_dotenv
 from langchain_core.documents import Document
 
-from .adapters.openai_generator import OpenAICompatibleGenerator
+from .composition import ServiceContainer, create_services
+from .domain.constants import DEFAULT_TOP_K
 from .domain.models import SearchHit
-from .services.collections import CollectionService
 from .services.generation import GenerationService
-from .services.retrieval import RetrievalService
-from .stores.vector import MilvusVectorStore
-from .vector_db_manager import VectorDatabaseManager
-
-env_path = Path(__file__).parent / ".env"
-load_dotenv(dotenv_path=env_path)
-
-logger = logging.getLogger(__name__)
-
-
-@dataclass
-class RetrievalResult:
-    """检索结果数据类。"""
-
-    content: str
-    score: float
-    metadata: Dict[str, Any]
-    source: str
-
-    def to_dict(self) -> Dict[str, Any]:
-        return {
-            "content": self.content,
-            "score": self.score,
-            "metadata": self.metadata,
-            "source": self.source,
-        }
 
 
 @dataclass
@@ -51,42 +26,31 @@ class AnswerResult:
 
 
 class VectorRetriever:
-    """将旧 Document API 委托给 Retrieval/Generation Service。"""
+    """将旧 Document API 委托给已组装好的应用服务。
 
-    def __init__(
-        self,
-        db_manager: VectorDatabaseManager,
-        similarity_threshold: float = 0.5,
-        max_results: int = 10,
-    ):
-        self.db_manager = db_manager
-        self.similarity_threshold = similarity_threshold
-        self.max_results = max_results
-        self.vector_store = MilvusVectorStore(db_manager)
-        self.retrieval_service = RetrievalService(
-            self.vector_store,
-            similarity_threshold=similarity_threshold,
-            max_results=max_results,
-        )
-        self.generation_service = GenerationService(
-            self.retrieval_service,
-            OpenAICompatibleGenerator(),
-        )
-        self.collection_service = CollectionService(self.vector_store)
+    构造参数由 db_manager 改为 ServiceContainer：装配只在 composition 发生
+    一次，阈值、max_results 与拒答底线全部沿用它读到的环境变量与常量。
+    门面不再暴露 similarity_threshold / max_results，避免形成第二套口径。
+    """
+
+    def __init__(self, services: ServiceContainer | None = None):
+        self.services = services if services is not None else create_services()
+        self.retrieval_service = self.services.retrieval
+        self.generation_service = self.services.generation
 
     def search_similar_content(
         self,
         query: str,
         collection_name: str,
-        k: int = None,
+        k: int = DEFAULT_TOP_K,
         filter_expression: str = None,
         include_scores: bool = True,
     ) -> List[Tuple[Document, float]]:
-        """保留旧 (Document, score) 返回结构。"""
+        """保留旧 (Document, score) 返回结构；候选数统一走应用服务默认值。"""
         hits = self.retrieval_service.search_sync(
             query,
             namespace=collection_name,
-            top_k=self.max_results if k is None else k,
+            top_k=k,
             filter_expression=filter_expression,
         )
         return [(self._to_document(hit), hit.score) for hit in hits]
@@ -95,7 +59,7 @@ class VectorRetriever:
         self,
         question: str,
         collection_name: str,
-        k: int = 5,
+        k: int = DEFAULT_TOP_K,
         filter_expression: str = None,
     ) -> AnswerResult:
         """保留旧 AnswerResult，同时由 GenerationService 编排。"""
@@ -112,18 +76,6 @@ class VectorRetriever:
             scores=[hit.score for hit in result.sources],
         )
 
-    def _generate_answer_with_llm(self, question: str, context: str) -> str:
-        return self.generation_service.generator.generate(question, context)
-
-    def get_statistics(self, collection_name: str) -> Dict[str, Any]:
-        db_info = self.collection_service.info(collection_name)
-        return {
-            "database_info": db_info,
-            "similarity_threshold": self.similarity_threshold,
-            "max_results": self.max_results,
-            "retriever_status": "active" if db_info.get("is_initialized") else "inactive",
-        }
-
     @staticmethod
     def _to_document(hit: SearchHit) -> Document:
         return Document(page_content=hit.content, metadata=dict(hit.metadata))
@@ -136,20 +88,17 @@ class QuestionClassifier:
 
 
 def main():
-    """手动测试旧问答入口。"""
+    """手动测试旧问答入口；装配与正式入口完全一致。"""
     try:
-        db_manager = VectorDatabaseManager(
-            milvus_host="localhost",
-            milvus_port="19530",
-        )
-        retriever = VectorRetriever(db_manager)
-        collection_name = "agent_rag"
+        services = create_services()
+        retriever = VectorRetriever(services)
         print("向量系统初始化成功")
     except Exception as exc:
         print(f"向量系统初始化失败: {exc}")
         return
 
-    info = db_manager.get_database_info()
+    collection_name = "agent_rag"
+    info = services.collections.info(collection_name)
     if not info.get("is_initialized"):
         print(f"集合 '{collection_name}' 不存在，正在创建并添加数据...")
         print("请先手动上传数据以进行测试。")
