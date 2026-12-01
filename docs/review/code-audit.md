@@ -11,7 +11,7 @@
 - 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
   ```
   conda run -n multi-turn-task-agent python -m pytest -q
-  # 242 passed, 1 skipped（1 条 langchain-community 停用警告）
+  # 236 passed, 1 skipped（1 条 langchain-community 停用警告）
   ```
   `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
 - 范围约定：本项目定位为功能闭环、可展示的原型；认证、多租户、ACL、异步 Worker、对象存储、容器化与 CI 等生产化能力暂缓，因此 P2-1 / P2-5 / P2-8 不做。
@@ -90,7 +90,7 @@
 | P2-3 | `max_results=10` 定义后从未用于结果截断 | 已修复；默认 20 与 `MAX_TOP_K` 对齐，默认配置下为恒等操作，显式调小才截断 | `services/retrieval.py` |
 | P2-4 | `classify_question()` 恒返回"通用查询"，是占位 stub | 已修复 | `services/generation.py` |
 | P2-5 | 每次生成都新建 OpenAI client，无 timeout / max_tokens，`temperature=0.7` 偏高 | 暂缓（生产化） | `adapters/openai_generator.py` |
-| P2-6 | `load_document` / `get_embedding` 吞异常返回空列表，`split_documents` 吞异常返回原文 | 已修复 | `vector_db_manager.py` |
+| P2-6 | `load_document` / `get_embedding` 吞异常返回空列表，`split_documents` 吞异常返回原文 | 已修复；`get_embedding` 因零调用方已于 2026-12-01 删除 | `vector_db_manager.py` |
 | P2-7 | 相似度 0.5 为硬编码硬过滤阈值，未按 embedding 模型校准 📄 | 已修复（可配置，默认不变） | `services/retrieval.py` |
 | P2-8 | 前端 API Base 硬编码 `localhost:5000` 📄 | 暂缓（生产化） | `RagChat.vue` |
 | P2-9 | 系统提示允许"资料不足时用通用知识回答"，非严格知识库限定模式 📄 | 已修复（提示词层） | `openai_generator.py` |

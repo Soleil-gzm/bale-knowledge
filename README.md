@@ -84,7 +84,6 @@ bale-knowledge/
 │   ├── mcp_server.py             # 只读 MCP server（单一 search_knowledge 工具）
 │   ├── composition.py            # 具体依赖组合根
 │   ├── vector_db_manager.py      # 现有 LangChain/Milvus 底层实现
-│   ├── vector_retriever.py       # 旧 Python API 兼容门面（仅结构转换，服务由 composition 注入）
 │   └── server.py                 # Flask 开发服务器入口
 ├── frontend/
 │   ├── src/components/RagChat.vue

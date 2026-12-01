@@ -15,7 +15,7 @@
 3. **外部依赖适配化**：LangChain Document、Milvus 和 OpenAI SDK 不进入领域契约。
 4. **集合显式管理**：集合清空必须由明确请求触发，不因普通 Schema 或加载异常自动删除数据。
 5. **真实检索分数**：返回 Milvus 相似度分数，不把分数或结果数量转换成答案置信度。
-6. **兼容式演进**：保留旧 Flask JSON 和 `VectorRetriever` Python 入口，同时提供新的服务接口。
+6. **兼容式演进**：保留旧 Flask JSON 接口，检索与生成统一由应用服务提供；无调用方的 `VectorRetriever` 兼容门面已于 2026-12-01 删除。
 
 ## 3. 当前系统分层架构
 
@@ -114,7 +114,6 @@ Service 可在不启动 Flask 的情况下直接实例化。测试通过内存�
 - `LegacyDocumentProcessor` 调用现有 Manager 的 `load_document()` 和 `split_documents()`，并将 LangChain Document 转为 `Chunk`。
 - `MilvusVectorStore` 完成 `Chunk → Document` 和 `Document + score → SearchHit` 转换，同时委托集合操作。
 - `OpenAICompatibleGenerator` 封装 API Key、Base URL、模型名称与提示词；生成失败抛 `GenerationError`，上游异常细节不外泄。
-- `VectorRetriever` 是旧 Python API 的兼容门面，负责把新领域结果转换回旧 `Document` 和 `AnswerResult`；服务实例由 `create_services()` 注入，门面不自行组装，避免出现第二个组合根。
 
 ## 5. 数据流设计
 
@@ -234,7 +233,7 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 
 ### 8.5 ServiceContainer
 
-`composition.py` 是替换实现的唯一组装点。Flask 测试可以注入轻量 Service fakes，独立 Python 调用方也可以直接构造 Service，而不依赖全局单例。旧门面 `VectorRetriever` 只做 `Document` / `AnswerResult` 结构转换，不再实例化任何服务（2026-12-01 收尾，见 `drift-audit-2026-11-30.md` 修复记录 ⑦）。
+`composition.py` 是替换实现的唯一组装点。Flask 测试可以注入轻量 Service fakes，独立 Python 调用方也可以直接构造 Service，而不依赖全局单例。旧兼容门面 `VectorRetriever` 因零调用方已于 2026-12-01 删除，不再存在第二个装配点（见 `drift-audit-2026-11-30.md` 修复记录 ⑦⑧）。
 
 ## 9. 安全与可靠性设计
 
@@ -269,7 +268,6 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 | Service 单元测试 | 入库、阈值、生成、异常和集合委托 |
 | Adapter 测试 | Chunk/Document/SearchHit 转换和配置传递 |
 | Flask 契约回归 | 上传、search、query、collection_info、clear_collection |
-| 旧入口兼容 | VectorRetriever 的 Document、AnswerResult 和过滤参数 |
 | 文档格式 | TXT、PDF 上传及切分 |
 | Milvus smoke | 显式 `MILVUS_INTEGRATION=1` 后验证临时集合完整生命周期 |
 
