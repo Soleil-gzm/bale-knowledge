@@ -22,6 +22,11 @@ from .policies import PolicyCase, compare_policies
 DEFAULT_THRESHOLDS = (0.0, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8)
 
 
+def _fmt_threshold(value: float) -> str:
+    """RRF 分在 0.01 量级，两位小数会显示成同一个值，需自适应精度。"""
+    return f"{value:.2f}" if abs(value) >= 1 else f"{value:.3f}"
+
+
 class StoreFactory(Protocol):
     def __call__(self) -> object: ...
 
@@ -181,7 +186,7 @@ def render_markdown(
     ]
     for report in result.reports:
         lines.append(
-            f"| {report.threshold:.2f} | {report.recall:.3f} | {report.mrr:.3f} | "
+            f"| {_fmt_threshold(report.threshold)} | {report.recall:.3f} | {report.mrr:.3f} | "
             f"{report.precision:.3f} | {report.ndcg:.3f} | {report.f1:.3f} | "
             f"{report.answerable_hit_rate:.3f} | {report.unanswerable_reject_rate:.3f} | "
             f"{report.refusal_accuracy:.3f} |"
@@ -190,7 +195,7 @@ def render_markdown(
     lines.extend(
         [
             "",
-            f"F1 最高阈值：**{best.threshold:.2f}**（F1={best.f1:.3f}，"
+            f"F1 最高阈值：**{_fmt_threshold(best.threshold)}**（F1={best.f1:.3f}，"
             f"拒答准确率={best.refusal_accuracy:.3f}）。",
             "",
             "> 阈值越高越保守：超纲问题更易拒答，但可回答问题也可能被过滤。",
@@ -202,11 +207,16 @@ def render_markdown(
             "「能回答」概率，阈值口径与 COSINE 不可直接比较。"
         )
     elif result.backend_name == "lexical-tfidf":
-        lines.append("> 当前后端为词法 baseline，指标不代表真实向量召回质量。")
-    elif result.backend_name == "hybrid-rrf":
+        lines.append("> 当前后端为自实现 TF-IDF 词法 baseline，指标不代表真实向量召回质量。")
+    elif result.backend_name == "milvus-bm25":
         lines.append(
-            "> 当前后端为词法 + 向量 RRF 融合；`score` 是归一化排名分，"
-            "不是相似度，阈值口径与单路检索不可直接比较。"
+            "> 当前后端为 Milvus 原生 BM25 稀疏检索；`score` 是引擎原始 distance，"
+            "为负值且越接近 0 越相关，阈值口径与 TF-IDF/COSINE 不可比较。"
+        )
+    elif result.backend_name.startswith("milvus-hybrid-rrf"):
+        lines.append(
+            "> 当前后端为 dense + sparse 同集合、引擎内 RRFRanker 融合；"
+            "`score` 是原始 RRF 排名分（约 1/(60+rank)），不是相似度，阈值需重扫。"
         )
     else:
         lines.append("> 当前后端为真实向量检索（milvus-lite + 本地 ollama embedding）。")
@@ -217,7 +227,7 @@ def render_markdown(
         lines.extend(
             [
                 "",
-                f"## 拒答策略对比（固定阈值 {actual_threshold:.2f}）",
+                f"## 拒答策略对比（固定阈值 {_fmt_threshold(actual_threshold)}）",
                 "",
                 "| 策略 | 可回答被作答 | 超纲被拒答 | 拒答准确率 | 有效召回@k |",
                 "| --- | --- | --- | --- | --- |",
@@ -237,7 +247,7 @@ def render_markdown(
             ]
         )
 
-    lines.extend(["", f"## 失败明细（阈值 {best.threshold:.2f}）", ""])
+    lines.extend(["", f"## 失败明细（阈值 {_fmt_threshold(best.threshold)}）", ""])
 
     failures = [
         r
@@ -263,7 +273,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="运行 golden set 检索评测")
     parser.add_argument("--dataset", default="eval/fixtures/golden_set.json")
     parser.add_argument(
-        "--backend", choices=("lexical", "milvus", "ollama", "hybrid"), default="lexical"
+        "--backend",
+        choices=("lexical", "bm25", "milvus", "ollama", "hybrid", "hybrid-milvus"),
+        default="lexical",
     )
     parser.add_argument("--k", type=int, default=5)
     parser.add_argument("--candidate-k", type=int, default=20)
@@ -285,6 +297,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ollama-model", default="qwen3-embedding:0.6b")
     parser.add_argument("--ollama-url", default="http://127.0.0.1:11434")
     parser.add_argument("--db-path", default="eval/.milvus-db/eval.db")
+    parser.add_argument("--bm25-db-path", default="eval/.milvus-db/bm25.db")
+    parser.add_argument("--hybrid-db-path", default="eval/.milvus-db/hybrid.db")
     parser.add_argument(
         "--rerank-model",
         default=os.environ.get("RERANK_MODEL_PATH") or None,
@@ -322,6 +336,11 @@ def main(argv: list[str] | None = None) -> int:
             args.milvus_host, args.milvus_port
         )
         backend_name = "milvus"
+    elif args.backend == "bm25":
+        from .backends import MilvusBM25Store
+
+        factory = lambda: MilvusBM25Store(args.bm25_db_path)
+        backend_name = MilvusBM25Store.name
     elif args.backend == "ollama":
         from .backends import OllamaMilvusStore
 
@@ -329,16 +348,13 @@ def main(argv: list[str] | None = None) -> int:
             args.db_path, model=args.ollama_model, base_url=args.ollama_url
         )
         backend_name = "ollama-milvus-lite"
-    elif args.backend == "hybrid":
-        from .backends import HybridVectorStore, OllamaMilvusStore
+    elif args.backend in ("hybrid", "hybrid-milvus"):
+        from .backends import MilvusHybridStore
 
-        factory = lambda: HybridVectorStore(
-            LexicalVectorStore(),
-            OllamaMilvusStore(
-                args.db_path, model=args.ollama_model, base_url=args.ollama_url
-            ),
+        factory = lambda: MilvusHybridStore(
+            args.hybrid_db_path, model=args.ollama_model, base_url=args.ollama_url
         )
-        backend_name = "hybrid-rrf"
+        backend_name = MilvusHybridStore.name
     else:
         factory = LexicalVectorStore
         backend_name = LexicalVectorStore.name

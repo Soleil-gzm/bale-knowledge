@@ -1,10 +1,14 @@
 """评测可插拔检索后端。
 
 都实现 backend.domain.ports.VectorStore，评测执行器无需关心差异：
-- LexicalVectorStore：离线、确定性 TF-IDF 余弦检索，默认 baseline，不依赖 Milvus；
+- LexicalVectorStore：离线、确定性 TF-IDF 余弦检索，历史 baseline，保留用于 A/B；
+- MilvusBM25Store：Milvus 原生 BM25 稀疏检索（评测实验，score 为引擎原始负分）；
 - OllamaMilvusStore：真实 Milvus 引擎（milvus-lite 本地库）+ 本地 ollama embedding；
-- HybridVectorStore：词法 + 向量两路召回，用 RRF 融合排名（评测实验，未接生产）；
+- MilvusHybridStore：dense + sparse 同集合，引擎内 RRFRanker 融合（评测实验）；
 - create_milvus_store：接入网络版 Milvus，需自行启动服务并配置 Embedding Provider。
+
+词法侧与生产共享的 analyzer / 索引 / 融合常量在
+``backend.adapters.lexical_schema``，避免评测与线上各自实现一套分词。
 """
 
 from __future__ import annotations
@@ -16,6 +20,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from backend.adapters.lexical_schema import (
+    BM25_ANALYZER_PARAMS,
+    BM25_INDEX_TYPE,
+    BM25_METRIC_TYPE,
+    DENSE_METRIC_TYPE,
+    RRF_K,
+)
 from backend.adapters.milvus import MilvusGateway
 from backend.adapters.ollama_embeddings import OllamaEmbeddings
 from backend.config import MilvusSettings
@@ -151,6 +162,127 @@ def _match_expression(chunk: Chunk, expression: str) -> bool:
         if chunk.metadata.get(key) != expected:
             return False
     return True
+
+
+class MilvusBM25Store:
+    """Milvus 原生 BM25 稀疏检索后端。
+
+    与自实现 TF-IDF 不同：分词由 Milvus 的 jieba analyzer 完成，倒排索引由
+    Milvus 维护，score 是引擎原始 distance（负值，越接近 0 越相关），不能用
+    TF-IDF 或 COSINE 的阈值口径解释。命中仍按 ``chunk_id`` 映射回原语料块，
+    doc2query 伪问题用 ``row_id`` 作唯一主键。
+    """
+
+    name = "milvus-bm25"
+
+    def __init__(self, db_path: str = "eval/.milvus-db/bm25.db") -> None:
+        from pymilvus import DataType, Function, FunctionType, MilvusClient
+
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        self.client = MilvusClient(db_path)
+        self.DataType = DataType
+        self.Function = Function
+        self.FunctionType = FunctionType
+
+    def _ensure_collection(self, namespace: str) -> None:
+        if self.client.has_collection(namespace):
+            return
+        schema = self.client.create_schema(auto_id=False, enable_dynamic_field=False)
+        schema.add_field(
+            field_name="id", datatype=self.DataType.VARCHAR, max_length=128, is_primary=True
+        )
+        schema.add_field(
+            field_name="content",
+            datatype=self.DataType.VARCHAR,
+            max_length=65535,
+            enable_analyzer=True,
+            analyzer_params=dict(BM25_ANALYZER_PARAMS),
+        )
+        schema.add_field(field_name="sparse", datatype=self.DataType.SPARSE_FLOAT_VECTOR)
+        schema.add_field(field_name="chunk_id", datatype=self.DataType.VARCHAR, max_length=128)
+        schema.add_field(field_name="document_id", datatype=self.DataType.VARCHAR, max_length=128)
+        schema.add_field(field_name="source", datatype=self.DataType.VARCHAR, max_length=256)
+        schema.add_function(
+            self.Function(
+                name="bm25",
+                function_type=self.FunctionType.BM25,
+                input_field_names=["content"],
+                output_field_names=["sparse"],
+            )
+        )
+        index = self.client.prepare_index_params()
+        index.add_index(
+            field_name="sparse",
+            index_type=BM25_INDEX_TYPE,
+            metric_type=BM25_METRIC_TYPE,
+            params={},
+        )
+        self.client.create_collection(collection_name=namespace, schema=schema, index_params=index)
+
+    def add(self, chunks: list[Chunk], *, namespace: str) -> None:
+        if not chunks:
+            return
+        self._ensure_collection(namespace)
+        rows = [
+            {
+                "id": str(chunk.metadata.get("row_id", chunk.metadata["chunk_id"])),
+                "content": chunk.content,
+                "chunk_id": str(chunk.metadata["chunk_id"]),
+                "document_id": str(chunk.metadata.get("document_id", "")),
+                "source": str(chunk.metadata.get("source", "")),
+            }
+            for chunk in chunks
+        ]
+        self.client.insert(collection_name=namespace, data=rows)
+
+    def search(
+        self,
+        query: str,
+        *,
+        namespace: str,
+        top_k: int,
+        filter_expression: str | None = None,
+    ) -> list[SearchHit]:
+        if not self.client.has_collection(namespace):
+            return []
+        raw = self.client.search(
+            collection_name=namespace,
+            data=[query],
+            anns_field="sparse",
+            search_params={"metric_type": BM25_METRIC_TYPE, "params": {}},
+            limit=top_k,
+            output_fields=["content", "chunk_id", "document_id", "source"],
+            filter=filter_expression or "",
+        )
+        hits: list[SearchHit] = []
+        for item in raw[0]:
+            entity = item["entity"]
+            hits.append(
+                SearchHit(
+                    content=entity["content"],
+                    score=float(item["distance"]),
+                    namespace=namespace,
+                    metadata={
+                        "chunk_id": entity["chunk_id"],
+                        "document_id": entity["document_id"],
+                        "source": entity["source"],
+                    },
+                    source=entity["source"],
+                    chunk_id=entity["chunk_id"],
+                    document_id=entity["document_id"],
+                )
+            )
+        return hits
+
+    def info(self, namespace: str) -> dict[str, Any]:
+        if not self.client.has_collection(namespace):
+            return {"namespace": namespace, "chunks": 0}
+        return {"namespace": namespace, "chunks": self.client.get_collection_stats(namespace)["row_count"]}
+
+    def clear(self, namespace: str) -> bool:
+        if self.client.has_collection(namespace):
+            self.client.drop_collection(namespace)
+        return True
 
 
 def create_milvus_store(
@@ -296,43 +428,167 @@ class OllamaMilvusStore:
         return True
 
 
-RRF_K = 60
+class MilvusHybridStore:
+    """同一 Milvus 集合内 dense + sparse 两路召回，引擎内 RRFRanker 融合。
 
-
-def rrf_fuse(
-    rankings: list[list[SearchHit]],
-    *,
-    k: int = RRF_K,
-    top_k: int | None = None,
-) -> list[SearchHit]:
-    """多路排名融合（Reciprocal Rank Fusion），分数归一化到 ``[0, 1]``。
-
-    RRF 只使用名次，不考虑原始分数，因此能把词法余弦分与向量距离放在同一
-    尺度上融合。``score`` 是相对「每一路都排第一」理论上限的比例，**不是
-    相似度**，不可与单路 COSINE 分数直接比较；归一化只是为了让依赖阈值过滤
-    的评测框架仍能扫描。去重键优先用 ``chunk_id``，缺失时退化为文本。
+    仅用于评测实验，未接生产组合根。``score`` 是引擎返回的原始 RRF 分
+    （约 ``1/(k+rank)``，本地实测 0.01~0.03），不是相似度，阈值必须重扫。
+    过滤由 Milvus 在两路请求里分别执行，不再需要评测侧的表达式求值替身。
     """
-    active = [hits for hits in rankings if hits]
-    if not active:
-        return []
 
-    fused: dict[str, float] = {}
-    exemplar: dict[str, SearchHit] = {}
-    for hits in active:
-        for rank, hit in enumerate(hits, start=1):
-            key = str(hit.chunk_id) if hit.chunk_id is not None else hit.content
-            fused[key] = fused.get(key, 0.0) + 1.0 / (k + rank)
-            exemplar.setdefault(key, hit)
+    name = "milvus-hybrid-rrf"
 
-    # 分母用「声明的路数」而非实际命中的路数：只在一路召回的文档得分约为
-    # 两路共识的一半，保留 RRF 的多路一致性信号。
-    theoretical_max = len(rankings) / (k + 1)
-    ordered = sorted(fused.items(), key=lambda item: (-item[1], item[0]))
-    merged = [
-        replace(exemplar[key], score=min(1.0, score / theoretical_max))
-        for key, score in ordered
-    ]
-    return merged[:top_k] if top_k is not None else merged
+    def __init__(
+        self,
+        db_path: str = "eval/.milvus-db/hybrid.db",
+        *,
+        model: str = "qwen3-embedding:0.6b",
+        base_url: str = "http://127.0.0.1:11434",
+        dimension: int | None = None,
+    ) -> None:
+        from pymilvus import (
+            AnnSearchRequest,
+            DataType,
+            Function,
+            FunctionType,
+            MilvusClient,
+            RRFRanker,
+        )
+
+        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+        self.client = MilvusClient(db_path)
+        self.embeddings = OllamaEmbeddings(model=model, base_url=base_url)
+        self.dimension = dimension
+        self.DataType = DataType
+        self.Function = Function
+        self.FunctionType = FunctionType
+        self.AnnSearchRequest = AnnSearchRequest
+        self.RRFRanker = RRFRanker
+
+    def _ensure_collection(self, namespace: str) -> None:
+        if self.client.has_collection(namespace):
+            return
+        if self.dimension is None:
+            self.dimension = len(_embed(self.embeddings, ["dimension probe"])[0])
+        schema = self.client.create_schema(auto_id=False, enable_dynamic_field=False)
+        schema.add_field(
+            field_name="id", datatype=self.DataType.VARCHAR, max_length=128, is_primary=True
+        )
+        schema.add_field(
+            field_name="vector", datatype=self.DataType.FLOAT_VECTOR, dim=self.dimension
+        )
+        schema.add_field(
+            field_name="content",
+            datatype=self.DataType.VARCHAR,
+            max_length=65535,
+            enable_analyzer=True,
+            analyzer_params=dict(BM25_ANALYZER_PARAMS),
+        )
+        schema.add_field(field_name="sparse", datatype=self.DataType.SPARSE_FLOAT_VECTOR)
+        schema.add_field(field_name="chunk_id", datatype=self.DataType.VARCHAR, max_length=128)
+        schema.add_field(field_name="document_id", datatype=self.DataType.VARCHAR, max_length=128)
+        schema.add_field(field_name="source", datatype=self.DataType.VARCHAR, max_length=256)
+        schema.add_function(
+            self.Function(
+                name="bm25",
+                function_type=self.FunctionType.BM25,
+                input_field_names=["content"],
+                output_field_names=["sparse"],
+            )
+        )
+        index = self.client.prepare_index_params()
+        index.add_index(
+            field_name="vector", index_type="FLAT", metric_type=DENSE_METRIC_TYPE, params={}
+        )
+        index.add_index(
+            field_name="sparse",
+            index_type=BM25_INDEX_TYPE,
+            metric_type=BM25_METRIC_TYPE,
+            params={},
+        )
+        self.client.create_collection(collection_name=namespace, schema=schema, index_params=index)
+
+    def add(self, chunks: list[Chunk], *, namespace: str) -> None:
+        if not chunks:
+            return
+        self._ensure_collection(namespace)
+        vectors = _embed(self.embeddings, [chunk.content for chunk in chunks])
+        rows = [
+            {
+                "id": str(chunk.metadata.get("row_id", chunk.metadata["chunk_id"])),
+                "vector": vector,
+                "content": chunk.content,
+                "chunk_id": str(chunk.metadata["chunk_id"]),
+                "document_id": str(chunk.metadata.get("document_id", "")),
+                "source": str(chunk.metadata.get("source", "")),
+            }
+            for chunk, vector in zip(chunks, vectors)
+        ]
+        self.client.insert(collection_name=namespace, data=rows)
+
+    def search(
+        self,
+        query: str,
+        *,
+        namespace: str,
+        top_k: int,
+        filter_expression: str | None = None,
+    ) -> list[SearchHit]:
+        if not self.client.has_collection(namespace):
+            return []
+        query_vector = _embed(self.embeddings, [query])[0]
+        requests = [
+            self.AnnSearchRequest(
+                data=[query_vector],
+                anns_field="vector",
+                param={"metric_type": DENSE_METRIC_TYPE, "params": {}},
+                limit=top_k,
+                filter=filter_expression or None,
+            ),
+            self.AnnSearchRequest(
+                data=[query],
+                anns_field="sparse",
+                param={"metric_type": BM25_METRIC_TYPE, "params": {}},
+                limit=top_k,
+                filter=filter_expression or None,
+            ),
+        ]
+        raw = self.client.hybrid_search(
+            collection_name=namespace,
+            reqs=requests,
+            ranker=self.RRFRanker(RRF_K),
+            limit=top_k,
+            output_fields=["content", "chunk_id", "document_id", "source"],
+        )
+        hits: list[SearchHit] = []
+        for item in raw[0]:
+            entity = item["entity"]
+            hits.append(
+                SearchHit(
+                    content=entity["content"],
+                    score=float(item["distance"]),
+                    namespace=namespace,
+                    metadata={
+                        "chunk_id": entity["chunk_id"],
+                        "document_id": entity["document_id"],
+                        "source": entity["source"],
+                    },
+                    source=entity["source"],
+                    chunk_id=entity["chunk_id"],
+                    document_id=entity["document_id"],
+                )
+            )
+        return hits
+
+    def info(self, namespace: str) -> dict[str, Any]:
+        if not self.client.has_collection(namespace):
+            return {"namespace": namespace, "chunks": 0}
+        return {"namespace": namespace, "chunks": self.client.get_collection_stats(namespace)["row_count"]}
+
+    def clear(self, namespace: str) -> bool:
+        if self.client.has_collection(namespace):
+            self.client.drop_collection(namespace)
+        return True
 
 
 class RerankVectorStore:
@@ -403,45 +659,3 @@ class RerankVectorStore:
     def clear(self, namespace: str) -> bool:
         self._cache.clear()
         return self.base.clear(namespace)
-
-
-class HybridVectorStore:
-    """词法 + 向量两路召回 + RRF 融合。
-
-    仅用于评测对比实验，**未接入生产组合根**：生产链路仍是单路向量检索。
-    ``score`` 语义见 :func:`rrf_fuse`，阈值口径与单路不同。
-    """
-
-    name = "hybrid-rrf"
-
-    def __init__(self, lexical: Any, dense: Any, *, rrf_k: int = RRF_K):
-        self.lexical = lexical
-        self.dense = dense
-        self.rrf_k = rrf_k
-
-    def add(self, chunks: list[Chunk], *, namespace: str) -> None:
-        self.lexical.add(chunks, namespace=namespace)
-        self.dense.add(chunks, namespace=namespace)
-
-    def search(
-        self,
-        query: str,
-        *,
-        namespace: str,
-        top_k: int,
-        filter_expression: str | None = None,
-    ) -> list[SearchHit]:
-        lexical_hits = self.lexical.search(
-            query, namespace=namespace, top_k=top_k, filter_expression=filter_expression
-        )
-        dense_hits = self.dense.search(
-            query, namespace=namespace, top_k=top_k, filter_expression=filter_expression
-        )
-        return rrf_fuse([lexical_hits, dense_hits], k=self.rrf_k, top_k=top_k)
-
-    def info(self, namespace: str) -> dict[str, Any]:
-        return self.dense.info(namespace)
-
-    def clear(self, namespace: str) -> bool:
-        self.lexical.clear(namespace)
-        return self.dense.clear(namespace)

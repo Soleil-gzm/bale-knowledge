@@ -1,3 +1,5 @@
 -r requirements.txt
 pytest==9.2.0
 reportlab==5.1.0
+# 评测侧 BM25 / 混合检索使用本地 Milvus Lite；当前环境已安装，这里补声明
+milvus-lite==3.2.2
