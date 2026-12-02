@@ -7,8 +7,9 @@
 - MilvusHybridStore：dense + sparse 同集合，引擎内 RRFRanker 融合（评测实验）；
 - create_milvus_store：接入网络版 Milvus，需自行启动服务并配置 Embedding Provider。
 
-词法侧与生产共享的 analyzer / 索引 / 融合常量在
-``backend.adapters.lexical_schema``，避免评测与线上各自实现一套分词。
+词法侧的 analyzer / 索引 / 融合常量集中在
+``backend.adapters.lexical_schema``；当前仅评测侧引用，未来生产上移
+BM25 / 混合检索时复用同一份配置，避免评测与线上各自实现一套分词。
 """
 
 from __future__ import annotations
@@ -252,7 +253,7 @@ class MilvusBM25Store:
             search_params={"metric_type": BM25_METRIC_TYPE, "params": {}},
             limit=top_k,
             output_fields=["content", "chunk_id", "document_id", "source"],
-            filter=filter_expression or "",
+            filter=filter_expression or None,
         )
         hits: list[SearchHit] = []
         for item in raw[0]:
@@ -289,7 +290,11 @@ def create_milvus_store(
     milvus_host: str | None = None,
     milvus_port: str | None = None,
 ) -> MilvusVectorStore:
-    """构造真实 Milvus 后端；调用方需保证服务与 Embedding Provider 可用。"""
+    """构造评测用网络版 Milvus 后端；调用方需保证服务与 Embedding Provider 可用。
+
+    这是评测侧的独立工厂，复用生产的 ``MilvusGateway`` / ``MilvusVectorStore``
+    做真实向量检索对照，并非生产组合根（``backend.composition.create_services``）。
+    """
     settings = MilvusSettings.from_env(
         milvus_host=milvus_host,
         milvus_port=milvus_port,

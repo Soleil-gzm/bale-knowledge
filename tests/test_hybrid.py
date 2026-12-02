@@ -41,6 +41,27 @@ def test_bm25_backend_roundtrip_and_native_filter(tmp_path):
     assert store.info("docs")["chunks"] == 0
 
 
+def test_bm25_search_passes_none_filter_when_unset(monkeypatch, tmp_path):
+    """部分 pymilvus 版本把空字符串当表达式会报错，无过滤时必须传 None。"""
+    store = MilvusBM25Store(str(tmp_path / "bm25.db"))
+    store.add(_chunks(), namespace="docs")
+    captured: dict = {}
+    real_search = store.client.search
+
+    def spy(**kwargs):
+        captured["filter"] = kwargs.get("filter", "MISSING")
+        return real_search(**kwargs)
+
+    monkeypatch.setattr(store.client, "search", spy)
+    store.search("ERR_4021", namespace="docs", top_k=1)
+    assert captured["filter"] is None
+
+    store.search(
+        "ERR_4021", namespace="docs", top_k=1, filter_expression='chunk_id == "c1"'
+    )
+    assert captured["filter"] == 'chunk_id == "c1"'
+
+
 def test_bm25_backend_handles_chinese_and_identifier(tmp_path):
     store = MilvusBM25Store(str(tmp_path / "bm25.db"))
     store.add(_chunks(), namespace="docs")
