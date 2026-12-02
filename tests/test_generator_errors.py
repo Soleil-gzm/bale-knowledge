@@ -35,10 +35,12 @@ def test_openai_generator_raises_domain_error_without_leaking_details(monkeypatc
             raise RuntimeError("upstream error with secret-key=abc123")
 
     monkeypatch.setattr("openai.OpenAI", FailingOpenAI)
-    monkeypatch.setenv("DASHSCOPE_API_KEY", "secret")
+    generator = OpenAICompatibleGenerator(
+        api_key="secret", base_url="http://llm.local/v1", model="test-model"
+    )
 
     with pytest.raises(GenerationError) as exc_info:
-        OpenAICompatibleGenerator().generate("question", "evidence")
+        generator.generate("question", "evidence")
 
     assert exc_info.value.code == "generation_failed"
     assert "secret-key" not in str(exc_info.value)

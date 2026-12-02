@@ -18,19 +18,21 @@ def test_composition_root_shares_store_between_services(monkeypatch):
         return gateway
 
     monkeypatch.setattr(composition, "MilvusGateway", fake_gateway)
+    monkeypatch.setenv("LLM_BASE_URL", "http://inference.local/v1")
+    monkeypatch.setenv("LLM_MODEL", "any-model")
+    monkeypatch.setenv("LLM_API_KEY", "any-key")
 
     container = composition.create_services(
         milvus_host="localhost",
         milvus_port="19530",
-        embedding_model="model",
-        dashscope_api_key="secret",
     )
 
     settings = captured["settings"]
     assert settings.milvus_host == "localhost"
     assert settings.milvus_port == "19530"
-    assert settings.embedding_model == "model"
-    assert settings.dashscope_api_key == "secret"
+    assert settings.llm_base_url == "http://inference.local/v1"
+    assert settings.llm_model == "any-model"
+    assert settings.llm_api_key == "any-key"
     assert container.retrieval.store.gateway is gateway
     assert container.ingestion.store is container.retrieval.store
     assert container.generation.retriever is container.retrieval

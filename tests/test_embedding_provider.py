@@ -17,6 +17,7 @@ def test_default_provider_is_ollama(monkeypatch):
 
     assert settings.embedding_provider == "ollama"
     assert settings.ollama_model == "qwen3-embedding:0.6b"
+    assert (settings.llm_api_key, settings.llm_base_url, settings.llm_model) == ("", "", "")
 
 
 def test_ollama_provider_uses_local_adapter(monkeypatch):
@@ -50,30 +51,6 @@ def test_ollama_failure_is_explicit(monkeypatch):
 
     with pytest.raises(RuntimeError, match="ollama Embedding 不可用"):
         build_embeddings(_settings("ollama"))
-
-
-def test_dashscope_requires_api_key():
-    with pytest.raises(RuntimeError, match="DASHSCOPE_API_KEY"):
-        build_embeddings(_settings("dashscope"))
-
-
-def test_dashscope_provider_uses_dashscope_adapter(monkeypatch):
-    created = {}
-
-    class FakeDashScope:
-        def __init__(self, **kwargs):
-            created.update(kwargs)
-
-        def embed_query(self, text):
-            return [0.2] * 1536
-
-    monkeypatch.setattr(embeddings_module, "DashScopeEmbeddings", FakeDashScope)
-
-    embeddings = build_embeddings(_settings("dashscope", dashscope_api_key="secret"))
-
-    assert isinstance(embeddings, FakeDashScope)
-    assert created["model"] == "text-embedding-v1"
-    assert created["dashscope_api_key"] == "secret"
 
 
 def test_unknown_provider_is_rejected():

@@ -310,9 +310,11 @@ def test_system_prompt_grounds_answers_and_refuses_without_evidence(monkeypatch)
             self.chat = SimpleNamespace(completions=FakeCompletions())
 
     monkeypatch.setattr("openai.OpenAI", FakeOpenAI)
-    monkeypatch.setenv("DASHSCOPE_API_KEY", "secret")
+    generator = OpenAICompatibleGenerator(
+        api_key="secret", base_url="http://llm.local/v1", model="test-model"
+    )
 
-    OpenAICompatibleGenerator().generate("question", "evidence")
+    generator.generate("question", "evidence")
 
     system_prompt = captured["messages"][0]["content"]
     assert "只能依据" in system_prompt

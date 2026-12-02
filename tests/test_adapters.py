@@ -150,7 +150,7 @@ def test_chunk_locators_survive_ingestion_store_and_serialization(monkeypatch):
     assert payload["source"] == "/tmp/guide.pdf"
 
 
-def test_openai_generator_preserves_prompt_and_environment_configuration(monkeypatch):
+def test_openai_generator_uses_injected_endpoint_and_model(monkeypatch):
     captured = {}
 
     class FakeCompletions:
@@ -166,11 +166,13 @@ def test_openai_generator_preserves_prompt_and_environment_configuration(monkeyp
             self.chat = SimpleNamespace(completions=FakeCompletions())
 
     monkeypatch.setattr("openai.OpenAI", FakeOpenAI)
-    monkeypatch.setenv("DASHSCOPE_API_KEY", "secret")
-    monkeypatch.setenv("LLM_BASE_URL", "http://llm.local/v1")
-    monkeypatch.setenv("LLM_MODEL", "test-model")
 
-    answer = OpenAICompatibleGenerator().generate("question", "evidence")
+    generator = OpenAICompatibleGenerator(
+        api_key="secret",
+        base_url="http://llm.local/v1",
+        model="test-model",
+    )
+    answer = generator.generate("question", "evidence")
 
     assert answer == "answer"
     assert captured["client"] == {"api_key": "secret", "base_url": "http://llm.local/v1"}
