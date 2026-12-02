@@ -91,7 +91,7 @@ smoke 使用固定 16 维测试 Embedding 和随机临时集合，验证写入�
 | `tests/test_generator_errors.py` | 生成失败抛领域异常且不外泄上游细节 |
 | `tests/test_p2_hardening.py` | `top_k` 校验与默认常量唯一、`max_results` 截断（默认恒不触发）、入库失败显式化与阈值配置 |
 | `tests/test_logging_hygiene.py` | 库模块不配置 root logger，日志级别由两个进程入口统一配置 |
-| `tests/test_hybrid.py` | RRF 融合、归一化、去重与混合存储双路行为 |
+| `tests/test_hybrid.py` | Milvus 原生 BM25 中文/标识符召回、原生 filter 与引擎内 RRF 混合后端 |
 | `tests/test_abstention.py` | 检索层低分拒答判定、短路行为与 `ABSTAIN_MIN_SCORE` 解析 |
 | `tests/test_rerank.py` | 重排包装的顺序改写、候选截断、分数缓存与缓存失效（模型用替身，不加载权重） |
 | `tests/test_query_rewrite.py` | 查询改写后端：多查询 max-score 融合、伪问题索引扩展、按 query/正文缓存 |

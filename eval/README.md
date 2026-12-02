@@ -14,7 +14,8 @@
 | `dataset.py` | 数据加载与引用完整性校验 |
 | `metrics.py` | Recall@k / Precision@k / MRR / nDCG@k 纯函数 |
 | `policies.py` | 拒答策略对比（不拒答 / 仅阈值 / 阈值+低分底线），复用生产判定函数 |
-| `backends.py` | 可插拔检索后端：离线词法 baseline、milvus-lite + ollama、网络版 Milvus、词法 + 向量 RRF 融合、可选交叉编码器重排包装（均仅评测） |
+| `backends.py` | 可插拔检索后端：自实现 TF-IDF（历史 baseline）、Milvus 原生 BM25、milvus-lite + ollama、引擎内 RRF 混合、可选交叉编码器重排包装（均仅评测） |
+| `compare.py` | 同集同 k 的排序指标对照：只比 Recall/MRR/nDCG 与失败用例，不比阈值和拒答率 |
 | `query_rewrite.py` | 查询改写实验后端：LLM 在线多查询改写、doc2query 离线伪问题扩索引（均仅评测，默认关闭） |
 | `../backend/adapters/qwen_reranker.py` | Qwen3-Reranker 适配器；仅在传 `--rerank-model` 时导入，默认不引入 torch 依赖 |
 | `runner.py` | 执行器：阈值扫描、报告渲染、命令行入口 |
@@ -45,11 +46,27 @@ conda run -n multi-turn-task-agent python -m eval.runner \
   --backend milvus --milvus-host 127.0.0.1 --milvus-port 19530 \
   --out eval/reports/milvus-baseline.md
 
-# 词法 + 向量 RRF 融合（仅评测侧实验，生产组合根未引用）
+# Milvus 原生 BM25 词法检索（jieba 分词，score 为负值）
+# 阈值必须重扫：默认 0.5 会把所有命中过滤掉
 conda run -n multi-turn-task-agent python -m eval.runner \
-  --backend hybrid --db-path eval/.milvus-db/cmp-hybrid.db \
-  --thresholds 0.5,0.6,0.7,0.8,0.9,0.95 \
-  --out eval/reports/hybrid-baseline.md
+  --backend bm25 --thresholds=-40,-35,-30,-28,-26,-24,-22,-20 \
+  --out eval/reports/bm25-baseline.md
+
+# 引擎内 RRF 混合：dense + sparse 同集合，Milvus 原生 RRFRanker，一次 RPC
+conda run -n multi-turn-task-agent python -m eval.runner \
+  --backend hybrid-milvus --thresholds=0,0.020,0.028,0.030,0.031,0.032,0.033 \
+  --out eval/reports/hybrid-native-baseline.md
+
+# 排序对照（不比阈值）：自实现 TF-IDF vs 原生 BM25
+conda run -n multi-turn-task-agent python -m eval.compare \
+  --left lexical --right bm25 --right-threshold=-1000000000 \
+  --out eval/reports/lexical-vs-bm25.md
+
+# BM25 vs 引擎内 RRF 混合：量化 dense 一路带来的排序增益
+conda run -n multi-turn-task-agent python -m eval.compare \
+  --left bm25 --right hybrid \
+  --left-threshold=-1000000000 --right-threshold=-1000000000 \
+  --out eval/reports/bm25-vs-native-hybrid.md
 
 # 召回后加 Qwen3-Reranker 交叉编码器重排（需本地权重 + torch，见下）
 conda run -n multi-turn-task-agent python -m eval.runner \
@@ -98,13 +115,15 @@ ollama 没有 rerank 端点，也没有官方 reranker 模型，因此重排只�
 transformers，与 embedding 走 ollama 不冲突。`--device cuda` 可显式指定显卡，默认
 自动探测。
 
-`--backend hybrid` 需要 ollama 服务与 `qwen3-embedding:0.6b`，与 `ollama` 后端前提相同；词法一路是进程内 TF-IDF，无额外依赖。
+`--backend hybrid` / `hybrid-milvus` 是同一个引擎内 RRF 混合后端，需要 ollama 服务与 `qwen3-embedding:0.6b`，与 `ollama` 后端前提相同；sparse 一路走 Milvus 原生 BM25 + jieba。旧的进程内 TF-IDF + 自写 RRF 融合已下线，对应报告（`hybrid-baseline.md` 等）保留为历史、不可与新报告按阈值对比。
+
+`--backend bm25` 不需要 ollama，只用本地 Milvus Lite；中文分词用 `{"tokenizer": "jieba", "filter": ["lowercase"]}`。共享配置在 `backend/adapters/lexical_schema.py`，评测与未来生产网关都从这里读取。分数是引擎原始 BM25 distance（负值，越接近 0 越相关），与 TF-IDF/COSINE 的阈值口径不可混用。
 
 ### 为什么用 ollama 替代 HuggingFace
 
 项目原始地基来自教程，依赖外部 Embedding API（需 API Key）并在失败时回退到在线模型下载（需从 `huggingface.co` 下载模型）。国内网络下这两条路径都不可靠。`ollama` 后端走本地服务与已拉取的模型（默认 `qwen3-embedding:0.6b`，1024 维），全程无外部网络、无 torch 依赖，默认评测路径不需要额外安装（只有重排实验例外）。若需容器化，ollama 服务按现有 harness 的 Docker 方式部署。
 
-常用参数：`--backend`（`lexical` / `ollama` / `milvus` / `hybrid`）、`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`、`--policy-threshold`（策略对比所用固定阈值，默认 0.5）、`--abstain-floors`（低分底线候选，留空则不输出策略对比）、`--rerank-model`（提供则启用重排，未传时读 `RERANK_MODEL_PATH`）、`--recall-k`（重排前候选数，默认 20）、`--rerank-batch-size`、`--device`、`--query-rewrite`（`none` / `llm` / `doc2query` / `both`）、`--rewrite-model`（启用改写时必填，按实际推理服务填写）、`--dataset`、`--out`。
+常用参数：`--backend`（`lexical` / `bm25` / `ollama` / `milvus` / `hybrid` / `hybrid-milvus`）、`--bm25-db-path`、`--hybrid-db-path`、`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`（注意负数需用 `--thresholds=-40,...` 形式）、`--policy-threshold`（策略对比所用固定阈值，默认 0.5，BM25/RRF 需显式覆盖）、`--abstain-floors`（低分底线候选，留空则不输出策略对比）、`--rerank-model`（提供则启用重排，未传时读 `RERANK_MODEL_PATH`）、`--recall-k`（重排前候选数，默认 20）、`--rerank-batch-size`、`--device`、`--query-rewrite`（`none` / `llm` / `doc2query` / `both`）、`--rewrite-model`（启用改写时必填，按实际推理服务填写）、`--dataset`、`--out`。
 
 ## 指标口径
 
@@ -170,6 +189,31 @@ transformers，与 embedding 走 ollama 不冲突。`--device cuda` 可显式指
 - 语料从 14 块扩到 49 块后**天花板消失**，混合召回第一次出现可测的召回提升（+0.074），可用阈值区间也更宽（0.50–0.90 稳定在 0.956）。
 - 但**拒答没有变好**：RRF 最好 0.857，低于单路向量的 0.952。两路各自给出弱相关块、排名累加后反而保住它们。
 - 因此 `HybridVectorStore` 与 `rrf_fuse()` 只存在于 `eval/backends.py`，生产组合根未引用；按「验证有效才上生产」的约定**不做生产上移**。推进前置条件：先解决拒答判据（rerank 或忠实度核验）、为 RRF 分数单列阈值口径。
+
+### Milvus 原生词法与混合检索（`reports/bm25-baseline.md`、`reports/hybrid-native-baseline.md`、`reports/lexical-vs-bm25.md`、`reports/lexical-vs-native-hybrid.md`、`reports/bm25-vs-native-hybrid.md`）
+
+自实现 TF-IDF 已替换为 Milvus 原生 BM25（jieba 分词），混合检索改为同集合 dense + sparse 的引擎内 `RRFRanker`，不再有进程内 `rrf_fuse()`。分数口径：**BM25 为负值（越接近 0 越相关），RRF 约 `1/(60+rank)`**；两者都不能沿用 TF-IDF/COSINE 的阈值。
+
+| 后端 | 不过滤 Recall@5 | MRR@5 | nDCG@5 | 最高拒答准确率（阈值） |
+| --- | --- | --- | --- | --- |
+| 自实现 TF-IDF（历史） | 0.941 | **0.897** | **0.895** | 0.810（0.00） |
+| Milvus 原生 BM25 | 0.941 | 0.750 | 0.787 | 0.810（-40） |
+| 引擎内 RRF 混合 | 0.941 | 0.843 | 0.865 | 0.881（0.032） |
+
+排序对照（同集同 k、不过滤）：
+
+| 对比 | Recall 差 | MRR 差 | nDCG 差 | 失败用例变化 |
+| --- | --- | --- | --- | --- |
+| BM25 − TF-IDF | +0.000 | **-0.147** | **-0.108** | 无新增/救回 |
+| RRF 混合 − TF-IDF | +0.000 | -0.054 | -0.030 | 新增 `c007` 失败 |
+| RRF 混合 − BM25 | +0.000 | +0.093 | +0.078 | 新增 `c007` 失败 |
+
+结论：
+
+- **口径收益确定**：分词、倒排、过滤、融合全部由 Milvus 完成，与未来生产网关共用 `lexical_schema.py`；删掉了进程内 TF-IDF、RRF 融合与过滤表达式求值替身。
+- **排序质量没有提升**：这份 fixture 上 BM25 的 MRR/nDCG 明显低于字符二元组 TF-IDF——jieba 的实际切词与人工构造的口语化问法不完全对齐。召回率相同，但相关块排位更靠后。
+- **混合的多样性收益仍在**：native RRF 相对单路 BM25 有 +0.093 MRR，但相对历史 TF-IDF 仍略低；拒答最高 0.881 也低于单路向量基线的 0.952。
+- 因此三者都只留在评测侧，生产组合根不变；旧 `hybrid-baseline.md` 等报告保留为历史，**不可按阈值数值与新报告横向比较**。
 
 ### 拒答策略实验（`reports/abstain-policy.md`）
 

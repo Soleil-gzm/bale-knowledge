@@ -33,7 +33,7 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检�
 
 - SQL 元数据数据库、原始文件对象存储和文档版本管理。
 - 异步 Ingest Worker、幂等键、任务租约和失败恢复。
-- BM25、RRF、Neural Rerank 与查询改写的生产实现（评测侧已有词法 + 向量 RRF、Qwen3-Reranker 交叉编码器重排、LLM 在线改写 / doc2query 索引扩展四组对照实验，生产链路仍是单路向量）。
+- BM25、RRF、Neural Rerank 与查询改写的生产实现（评测侧已有 Milvus 原生 BM25 + 引擎内 RRF、Qwen3-Reranker 交叉编码器重排、LLM 在线改写 / doc2query 索引扩展四组对照实验，生产链路仍是单路向量）。
 - 基于 ACL、密级或租户维度的授权级 Metadata Filter（等值 `filters` 已支持，见核心特性）。
 - 标准化 Citation、TokenBudget、忠实度评测，以及基于交叉编码器 rerank 的拒答判据（低分阈值已被实验证明无效）。
 - 用户认证、权限审批、多租户隔离和生产级 API 安全策略。
