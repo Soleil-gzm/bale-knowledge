@@ -117,7 +117,7 @@ transformers，与 embedding 走 ollama 不冲突。`--device cuda` 可显式指
 
 `--backend hybrid` / `hybrid-milvus` 是同一个引擎内 RRF 混合后端，需要 ollama 服务与 `qwen3-embedding:0.6b`，与 `ollama` 后端前提相同；sparse 一路走 Milvus 原生 BM25 + jieba。旧的进程内 TF-IDF + 自写 RRF 融合已下线，对应报告（`hybrid-baseline.md` 等）保留为历史、不可与新报告按阈值对比。
 
-`--backend bm25` 不需要 ollama，只用本地 Milvus Lite；中文分词用 `{"tokenizer": "jieba", "filter": ["lowercase"]}`。共享配置在 `backend/adapters/lexical_schema.py`，评测与未来生产网关都从这里读取。分数是引擎原始 BM25 distance（负值，越接近 0 越相关），与 TF-IDF/COSINE 的阈值口径不可混用。
+`--backend bm25` 不需要 ollama，只用本地 Milvus Lite；中文分词用 `{"tokenizer": "jieba", "filter": ["lowercase"]}`。共享配置在 `backend/adapters/lexical_schema.py`，**当前仅评测侧引用**；生产组合根仍是单路 dense 检索，未接入 sparse 字段，未来上移混合检索时复用同一份配置。分数是引擎原始 BM25 distance（负值，越接近 0 越相关），与 TF-IDF/COSINE 的阈值口径不可混用。
 
 ### 为什么用 ollama 替代 HuggingFace
 
@@ -188,7 +188,7 @@ transformers，与 embedding 走 ollama 不冲突。`--device cuda` 可显式指
 
 - 语料从 14 块扩到 49 块后**天花板消失**，混合召回第一次出现可测的召回提升（+0.074），可用阈值区间也更宽（0.50–0.90 稳定在 0.956）。
 - 但**拒答没有变好**：RRF 最好 0.857，低于单路向量的 0.952。两路各自给出弱相关块、排名累加后反而保住它们。
-- 因此 `HybridVectorStore` 与 `rrf_fuse()` 只存在于 `eval/backends.py`，生产组合根未引用；按「验证有效才上生产」的约定**不做生产上移**。推进前置条件：先解决拒答判据（rerank 或忠实度核验）、为 RRF 分数单列阈值口径。
+- 因此当时的 `HybridVectorStore` 与 `rrf_fuse()` 只存在于 `eval/backends.py`，生产组合根未引用；按「验证有效才上生产」的约定**不做生产上移**。这两个进程内实现已在下一阶段删除，替换为 Milvus 引擎内 RRF；推进前置条件仍是：先解决拒答判据（rerank 或忠实度核验）、为 RRF 分数单列阈值口径。
 
 ### Milvus 原生词法与混合检索（`reports/bm25-baseline.md`、`reports/hybrid-native-baseline.md`、`reports/lexical-vs-bm25.md`、`reports/lexical-vs-native-hybrid.md`、`reports/bm25-vs-native-hybrid.md`）
 
@@ -210,10 +210,10 @@ transformers，与 embedding 走 ollama 不冲突。`--device cuda` 可显式指
 
 结论：
 
-- **口径收益确定**：分词、倒排、过滤、融合全部由 Milvus 完成，与未来生产网关共用 `lexical_schema.py`；删掉了进程内 TF-IDF、RRF 融合与过滤表达式求值替身。
+- **口径收益确定**：分词、倒排、过滤、融合全部由 Milvus 完成，配置集中在 `lexical_schema.py` 供未来上移时复用（目前仅评测侧引用）；删掉了进程内 TF-IDF、RRF 融合与过滤表达式求值替身。
 - **排序质量没有提升**：这份 fixture 上 BM25 的 MRR/nDCG 明显低于字符二元组 TF-IDF——jieba 的实际切词与人工构造的口语化问法不完全对齐。召回率相同，但相关块排位更靠后。
 - **混合的多样性收益仍在**：native RRF 相对单路 BM25 有 +0.093 MRR，但相对历史 TF-IDF 仍略低；拒答最高 0.881 也低于单路向量基线的 0.952。
-- 因此三者都只留在评测侧，生产组合根不变；旧 `hybrid-baseline.md` 等报告保留为历史，**不可按阈值数值与新报告横向比较**。
+- 因此三者都只留在评测侧；生产组合根 `backend.composition.create_services()` 本次未改动，仍是 `MilvusGateway` + `MilvusVectorStore` 的单路 dense 检索（这条链路在更早的 manager 拆分中已改为 Gateway，`create_milvus_store()` 是评测侧另一个独立工厂，二者都不是本次 BM25 改造引入的）。旧 `hybrid-baseline.md` 等报告保留为历史，**不可按阈值数值与新报告横向比较**。
 
 ### 拒答策略实验（`reports/abstain-policy.md`）
 
