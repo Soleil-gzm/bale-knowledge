@@ -21,7 +21,8 @@ from typing import Any, Sequence
 
 from backend.domain.models import Chunk, SearchHit
 
-DEFAULT_MODEL = "qwen2.5:7b"
+# 改写用的生成模型不预设品牌：启用实验时必须由 --rewrite-model 显式指定。
+DEFAULT_MODEL = ""
 DEFAULT_BASE_URL = "http://127.0.0.1:11434"
 
 

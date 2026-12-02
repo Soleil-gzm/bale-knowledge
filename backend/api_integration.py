@@ -80,8 +80,6 @@ def failure_response(exc: Exception, *, context: str):
 def init_vector_system(
     milvus_host: str = None,
     milvus_port: str = None,
-    embedding_model: str = None,
-    dashscope_api_key: str = None
 ):
     """保留旧初始化入口，具体依赖仅在 composition 中组装。
 
@@ -97,8 +95,6 @@ def init_vector_system(
         services = create_services(
             milvus_host=milvus_host,
             milvus_port=milvus_port,
-            embedding_model=embedding_model,
-            dashscope_api_key=dashscope_api_key,
         )
     except Exception as exc:
         logger.error("知识库应用服务初始化失败: %s", exc)
@@ -107,7 +103,8 @@ def init_vector_system(
             f"原因: {exc}\n"
             "排查: 1) ollama 是否已启动且 embedding 模型已拉取（OLLAMA_BASE_URL / "
             "OLLAMA_EMBEDDING_MODEL）；2) Milvus 是否可达（MILVUS_DB_PATH 或 "
-            "MILVUS_HOST/MILVUS_PORT）；3) EMBEDDING_PROVIDER 与 DASHSCOPE_API_KEY 是否匹配。"
+            "MILVUS_HOST/MILVUS_PORT）；3) 生成端点 LLM_BASE_URL / LLM_MODEL / LLM_API_KEY "
+            "是否已按实际推理服务配置（/query 需要，/search 不需要）。"
         ) from exc
 
     logger.info("知识库应用服务初始化成功")

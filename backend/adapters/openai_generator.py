@@ -1,7 +1,11 @@
-"""OpenAI-compatible 答案生成适配器。"""
+"""通用 Chat Completions 答案生成适配器。
+
+端点、模型名与凭据全部由调用方注入：模块内不预设任何厂商名或模型名，
+也不直接读取环境变量。换成任意兼容该接口格式的推理服务只需改配置，
+不需要改这里的代码。
+"""
 
 import logging
-import os
 
 from backend.domain.errors import GenerationError
 
@@ -9,17 +13,27 @@ logger = logging.getLogger(__name__)
 
 
 class OpenAICompatibleGenerator:
+    def __init__(self, *, api_key: str = "", base_url: str = "", model: str = ""):
+        self._api_key = api_key
+        self._base_url = base_url
+        self._model = model
+
     def generate(self, question: str, context: str) -> str:
+        if not self._base_url or not self._model:
+            logger.error(
+                "生成端点未配置：请设置 LLM_BASE_URL 与 LLM_MODEL"
+                "（可为任意 OpenAI-compatible 推理服务），必要时补 LLM_API_KEY。"
+            )
+            raise GenerationError(cause=ValueError("LLM_BASE_URL / LLM_MODEL 未配置"))
+
         try:
             from openai import OpenAI
 
-            api_key = os.environ.get("DASHSCOPE_API_KEY", "")
-            base_url = os.environ.get(
-                "LLM_BASE_URL",
-                "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            # 客户端要求 key 非空；本地推理服务一般不校验，留空时给中性占位。
+            client = OpenAI(
+                api_key=self._api_key or "not-needed",
+                base_url=self._base_url,
             )
-            model_name = os.environ.get("LLM_MODEL", "qwen-plus")
-            client = OpenAI(api_key=api_key, base_url=base_url)
 
             system_prompt = (
                 "你是知识库问答助手。只能依据提供的【参考资料】回答用户的问题。\n"
@@ -34,7 +48,7 @@ class OpenAICompatibleGenerator:
                 user_prompt += "【参考资料】：(无)"
 
             response = client.chat.completions.create(
-                model=model_name,
+                model=self._model,
                 messages=[
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},

@@ -64,18 +64,19 @@ class ServiceContainer:
 def create_services(
     milvus_host: str | None = None,
     milvus_port: str | None = None,
-    embedding_model: str | None = None,
-    dashscope_api_key: str | None = None,
     milvus_uri: str | None = None,
 ) -> ServiceContainer:
     # 配置只在这里读一次；文档链与向量链各自持有自己需要的组件，互不依赖。
     settings = MilvusSettings.from_env(
         milvus_host=milvus_host,
         milvus_port=milvus_port,
-        embedding_model=embedding_model,
-        dashscope_api_key=dashscope_api_key,
         milvus_uri=milvus_uri,
     )
+    if not settings.llm_base_url or not settings.llm_model:
+        logger.warning(
+            "生成端点未配置（LLM_BASE_URL / LLM_MODEL 为空）：/search 纯检索可用，"
+            "/query 将返回 generation_failed；请按实际推理服务填写这两项与 LLM_API_KEY。"
+        )
     processor = LangChainDocumentProcessor(
         chunk_size=settings.chunk_size,
         chunk_overlap=settings.chunk_overlap,
@@ -92,7 +93,11 @@ def create_services(
         retrieval=retrieval,
         generation=GenerationService(
             retrieval,
-            OpenAICompatibleGenerator(),
+            OpenAICompatibleGenerator(
+                api_key=settings.llm_api_key,
+                base_url=settings.llm_base_url,
+                model=settings.llm_model,
+            ),
             abstain_min_score=abstain_min_score_from_env(),
         ),
         collections=CollectionService(store),

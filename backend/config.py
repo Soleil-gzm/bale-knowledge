@@ -3,6 +3,11 @@
 拆分前这些 os.getenv 散落在 VectorDatabaseManager.__init__ 里；现在只有
 composition（生产组合根）与 eval 装配调用 from_env()，其余组件只读传入的
 settings，不再各自读环境变量。
+
+模型选择一律由配置驱动：模块内不预设任何厂商名或具体模型名。生成端的
+LLM_* 三项默认留空，由使用方按实际接入的推理服务填写；Embedding 侧保留
+本地推理服务的默认模型，仅为让项目开箱可跑，可通过 OLLAMA_EMBEDDING_MODEL
+换成任意已拉取的模型。
 """
 
 from __future__ import annotations
@@ -26,11 +31,12 @@ class MilvusSettings:
     milvus_port: str = "19530"
     milvus_uri: str = ""
     collection_name: str = "agent_rag"
-    embedding_model: str = "text-embedding-v1"
-    dashscope_api_key: str = ""
     embedding_provider: str = "ollama"
     ollama_model: str = "qwen3-embedding:0.6b"
     ollama_base_url: str = "http://127.0.0.1:11434"
+    llm_api_key: str = ""
+    llm_base_url: str = ""
+    llm_model: str = ""
     chunk_size: int = 500
     chunk_overlap: int = 50
 
@@ -58,8 +64,6 @@ class MilvusSettings:
             milvus_port=str(raw("milvus_port", "MILVUS_PORT", "19530")),
             milvus_uri=str(raw("milvus_uri", "MILVUS_DB_PATH", "")).strip(),
             collection_name=str(raw("collection_name", "COLLECTION_NAME", "agent_rag")),
-            embedding_model=str(raw("embedding_model", "EMBEDDING_MODEL", "text-embedding-v1")),
-            dashscope_api_key=str(raw("dashscope_api_key", "DASHSCOPE_API_KEY", "")),
             embedding_provider=str(
                 raw("embedding_provider", "EMBEDDING_PROVIDER", "ollama")
             ).lower(),
@@ -69,6 +73,9 @@ class MilvusSettings:
             ollama_base_url=str(
                 raw("ollama_base_url", "OLLAMA_BASE_URL", "http://127.0.0.1:11434")
             ),
+            llm_api_key=str(raw("llm_api_key", "LLM_API_KEY", "")),
+            llm_base_url=str(raw("llm_base_url", "LLM_BASE_URL", "")).strip(),
+            llm_model=str(raw("llm_model", "LLM_MODEL", "")).strip(),
             chunk_size=500 if chunk_size is None else int(chunk_size),
             chunk_overlap=50 if chunk_overlap is None else int(chunk_overlap),
         )

@@ -305,7 +305,9 @@ def main(argv: list[str] | None = None) -> int:
         help="查询改写实验：llm=在线多查询改写，doc2query=离线伪问题扩索引，both=两者叠加；默认关闭",
     )
     parser.add_argument(
-        "--rewrite-model", default="qwen2.5:7b", help="改写所用的本地 ollama 生成模型"
+        "--rewrite-model",
+        default="",
+        help="改写所用的生成模型名（启用 --query-rewrite 时必填，按实际推理服务填写）",
     )
     args = parser.parse_args(argv)
 
@@ -343,6 +345,8 @@ def main(argv: list[str] | None = None) -> int:
 
     rewrite_notes: tuple[str, ...] = ()
     if args.query_rewrite != "none":
+        if not args.rewrite_model:
+            parser.error("--query-rewrite 启用时必须用 --rewrite-model 指定推理服务的模型名")
         from .query_rewrite import (
             OllamaPseudoQueryGenerator,
             OllamaQueryRewriter,

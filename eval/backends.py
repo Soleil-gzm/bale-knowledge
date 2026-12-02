@@ -156,15 +156,11 @@ def _match_expression(chunk: Chunk, expression: str) -> bool:
 def create_milvus_store(
     milvus_host: str | None = None,
     milvus_port: str | None = None,
-    embedding_model: str | None = None,
-    dashscope_api_key: str | None = None,
 ) -> MilvusVectorStore:
     """构造真实 Milvus 后端；调用方需保证服务与 Embedding Provider 可用。"""
     settings = MilvusSettings.from_env(
         milvus_host=milvus_host,
         milvus_port=milvus_port,
-        embedding_model=embedding_model,
-        dashscope_api_key=dashscope_api_key,
     )
     return MilvusVectorStore(MilvusGateway(settings))
 
