@@ -9,12 +9,12 @@
 | Python | 推荐 3.11 | 必需 |
 | pip | 当前稳定版本 | 必需 |
 | Milvus Standalone | 与 `pymilvus==3.0.3` 兼容，可访问 19530 端口 | 二选一：Standalone 或 milvus-lite |
-| Embedding Provider | 本地 ollama 服务与 `qwen3-embedding:0.6b` 模型（默认）；或 DashScope API Key | 正常入库/检索必需 |
+| Embedding Provider | 本地推理服务与已拉取的 Embedding 模型（默认 `qwen3-embedding:0.6b`） | 正常入库/检索必需 |
 | OpenAI-compatible LLM | Base URL、模型和 API Key | 问答必需，纯检索可不调用 |
 | Node.js / npm | `^20.19.0 || >=22.12.0` | 仅前端需要 |
 | Docker | 可用于安装 Milvus | 可选，本项目未提供 Compose 文件 |
 
-默认使用本地 ollama embedding（`qwen3-embedding:0.6b`，1024 维），无需外网、API Key 或 torch；要求 ollama 服务已启动且模型已拉取。可选切换为 DashScope（需 API Key）。不再有 HuggingFace 模型下载回退路径。
+默认使用本地推理服务的 embedding（`qwen3-embedding:0.6b`，1024 维），无需外网、API Key 或 torch；要求服务已启动且模型已拉取，模型名可用 `OLLAMA_EMBEDDING_MODEL` 换成任意已拉取模型。项目不再有在线模型下载回退路径。
 
 ## 2. 安装后端依赖
 
@@ -63,28 +63,27 @@ cp .env.example backend/.env
 | `MILVUS_HOST` | `127.0.0.1` | Milvus 主机 |
 | `MILVUS_PORT` | `19530` | Milvus gRPC 端口 |
 | `COLLECTION_NAME` | `agent_rag` | 默认集合名称 |
-| `EMBEDDING_PROVIDER` | `ollama` | Embedding 提供方：`ollama` / `dashscope` |
-| `OLLAMA_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | 本地 Embedding 模型（1024 维） |
-| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | 本地 ollama 服务地址 |
-| `EMBEDDING_MODEL` | `text-embedding-v1` | DashScope 模型（仅 provider=dashscope 时生效） |
-| `DASHSCOPE_API_KEY` | 无默认值 | DashScope Embedding 认证；同时用于 LLM 客户端认证 |
-| `LLM_BASE_URL` | DashScope compatible-mode URL | OpenAI-compatible Base URL |
-| `LLM_MODEL` | `qwen-plus` | 生成模型名称 |
+| `EMBEDDING_PROVIDER` | `ollama` | Embedding 提供方；当前仅本地推理服务，其他值启动即报错 |
+| `OLLAMA_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | 本地 Embedding 模型名，可换成任意已拉取模型 |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | 本地推理服务地址 |
+| `LLM_BASE_URL` | 空 | 任意 OpenAI-compatible 服务的 Base URL；`/query` 必填 |
+| `LLM_MODEL` | 空 | 生成模型名；`/query` 必填 |
+| `LLM_API_KEY` | 空 | 生成端凭据；不校验 Key 的本地服务可留空 |
 | `FLASK_HOST` | `0.0.0.0`（代码默认；`.env.example` 给的是 `127.0.0.1`） | Flask 监听地址 |
 | `FLASK_PORT` | `5000` | Flask 端口 |
 | `FLASK_DEBUG` | `False` | 是否启用 Flask Debug |
 
 不要将真实 `backend/.env` 或 API Key 提交到 Git。更换 Base URL 时，应确认该服务接受当前认证方式和 OpenAI-compatible Chat Completions 请求。
 
-**本地快速验证生成端**：生成适配器是 OpenAI-compatible 的，可直接切到本机 ollama，无需外网和真实 Key（本机已验证 `qwen2.5:7b`）：
+**生成端配置**：生成适配器接受任意 OpenAI-compatible 服务，端点、模型名、凭据全部由配置注入，不预设厂商。留空时 `/query` 会明确返回 `generation_failed`（`/search` 仍可用）。按实际接入的服务填写：
 
 ```dotenv
-LLM_BASE_URL=http://127.0.0.1:11434/v1
-LLM_MODEL=qwen2.5:7b
-DASHSCOPE_API_KEY=ollama   # 占位，ollama 不校验；OpenAI 客户端要求非空
+LLM_BASE_URL=http://<host>:<port>/v1
+LLM_MODEL=<model-name>
+LLM_API_KEY=<key-or-placeholder>
 ```
 
-前提：ollama 服务已启动且模型已拉取。Embedding（`EMBEDDING_PROVIDER`）与生成（`LLM_*`）是独立配置，可分别切换。
+Embedding（`OLLAMA_EMBEDDING_MODEL`）与生成（`LLM_*`）是独立配置，可分别切换，互不绑定。
 
 配置读取顺序、Embedding 备用路径、集合维度约束和前端地址修改见[配置参考](configuration.md)。
 
@@ -315,14 +314,14 @@ npm run build
 - 确认 `OLLAMA_EMBEDDING_MODEL` 对应的模型已拉取；默认 `qwen3-embedding:0.6b`。
 - 启动时会明确报错并终止，不再静默回退到外网模型；修复配置后重启即可。
 
-### DashScope 认证或 Embedding 调用失败
+### `EMBEDDING_PROVIDER` 不被支持
 
-- 仅在 `EMBEDDING_PROVIDER=dashscope` 时适用：检查 `DASHSCOPE_API_KEY`、模型名称、账户额度和网络访问；或改回默认 ollama。
+- 当前只接受本地推理服务 `ollama`；填其他值会在启动时明确报错并终止。
 - 不要对同一个已有集合混用不同维度或不同模型的向量。
 
 ### 检索有结果但回答生成失败
 
-检查 `LLM_BASE_URL`、`LLM_MODEL` 和 API Key。常见情形：默认 DashScope 但本机未配置 `DASHSCOPE_API_KEY`，生成会失败。快速本地验证可切到 ollama（`LLM_BASE_URL=http://127.0.0.1:11434/v1`、`LLM_MODEL=qwen2.5:7b`、`DASHSCOPE_API_KEY=ollama` 占位），无需外网和真实 Key。纯 `/search` 不依赖生成模型，可用来区分检索问题与生成问题。
+确认 `LLM_BASE_URL` 与 `LLM_MODEL` 已按所接推理服务填写（留空时 `/query` 直接返回 `generation_failed`），并检查 `LLM_API_KEY` 与该服务是否匹配、服务是否可达；后端日志会写明缺失的配置项。纯 `/search` 不依赖生成模型，可用来区分检索问题与生成问题。
 
 ### 上传返回 400 或 413
 

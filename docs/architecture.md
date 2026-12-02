@@ -117,7 +117,7 @@ Service 可在不启动 Flask 的情况下直接实例化。测试通过内存�
 - `LangChainDocumentProcessor`（`adapters/documents.py`）独立完成加载、切分与 `Chunk` 定位元数据注入；纯本地，不需要 Embedding 或 Milvus 连接。
 - `MilvusGateway`（`adapters/milvus.py`）负责连接参数、Embedding 校验、按集合隔离的 store 缓存与原生读写；`MilvusVectorStore` 只做 `Chunk` / `Document` / `SearchHit` 转换。
 - `build_embeddings()`（`adapters/embeddings.py`）按 `MilvusSettings` 选型并在启动时验证，失败直接抛错、不静默回退到外网模型。
-- `OpenAICompatibleGenerator` 封装 API Key、Base URL、模型名称与提示词；生成失败抛 `GenerationError`，上游异常细节不外泄。
+- `OpenAICompatibleGenerator` 是通用 Chat Completions 适配器：API Key、Base URL、模型名由组合根注入，模块不读环境变量、不预设厂商；端点或模型缺失时直接抛 `GenerationError`，生成失败同样抛 `GenerationError`，上游异常细节不外泄。
 
 ## 5. 数据流设计
 
@@ -201,7 +201,7 @@ Flask 将请求交给 CollectionService，再由 MilvusVectorStore 调用 Manage
 
 `backend/.env` 同时影响 Embedding、LLM 和 Flask。Embedding 模型与既有集合必须保持一致；不同模型或向量维度不能原地混写。
 
-Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/adapters/ollama_embeddings.py`，走本地 HTTP API，1024 维），可选 `dashscope`。两者初始化时会做一次验证，失败直接报错终止，不再有 HuggingFace 静默回退。生产与评测（`eval/backends.py`）复用同一个 ollama 适配器。
+`build_embeddings()`（`adapters/embeddings.py`）按 `MilvusSettings` 构造本地推理服务的 Embedding 客户端并在启动时验证，失败直接报错终止，不再有在线模型静默回退；模型名由 `OLLAMA_EMBEDDING_MODEL` 提供，可换成任意已拉取模型。生产与评测（`eval/backends.py`）复用同一个适配器。生成端则由 `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` 三项通用配置驱动，接受任意 OpenAI-compatible 服务，配置缺省时 `/query` fail-fast 且日志给明确提示；代码里不预设任何厂商名或模型名。
 
 ### 6.3 前端数据
 
@@ -215,7 +215,7 @@ Manager 按 `EMBEDDING_PROVIDER` 选择 Embedding：默认 `ollama`（`backend/a
 | Vue 3 + Vite | 管理与问答页面 | 组件化上传、对话和来源展示 |
 | LangChain | Loader、Splitter、Embedding、Milvus 集成 | 复用成熟文档与向量生态 |
 | Milvus | 向量存储和检索 | 支持显式集合、metadata 过滤、COSINE/HNSW |
-| 本地 ollama / DashScope / OpenAI-compatible | Embedding 与生成 | Embedding 默认本地 ollama，避免外网与 Key 依赖；生成端保留 OpenAI-compatible，便于切换模型 |
+| 本地推理服务 / OpenAI-compatible 端点 | Embedding 与生成 | Embedding 默认本地、无需外网与 Key；生成端只认接口格式不认厂商，换模型只改配置 |
 | Python dataclass / Protocol | 领域模型与端口 | 无额外框架依赖，便于独立导入和 Fake 实现 |
 | `asyncio.to_thread` | 异步 Retriever 外观 | 复用同步 Milvus 客户端，避免阻塞调用方事件循环 |
 | pytest | 单元、契约和 API 回归 | Fake 优先，真实 Milvus 显式启用 |

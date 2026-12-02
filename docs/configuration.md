@@ -13,7 +13,7 @@
 进程环境变量 > backend/.env > 代码默认值
 ```
 
-- `create_services()` 的显式参数（`milvus_uri`、`milvus_host`、`milvus_port`、`embedding_model`、`dashscope_api_key`）优先于上述两者，适合测试或嵌入式调用。
+- `create_services()` 的显式参数（`milvus_host`、`milvus_port`、`milvus_uri`）优先于上述两者，适合测试或嵌入式调用；Embedding 模型与生成端点一律由环境变量配置，代码里不预设任何厂商或模型名。
 - `.gitignore` 已忽略 `.env` 与 `.env.*`（仅保留 `.env.example`）；不要提交真实密钥。
 - 修改配置后需要重启 Flask 进程；当前没有热加载。
 
@@ -31,13 +31,12 @@ cp .env.example backend/.env
 | `MILVUS_PORT` | `19530` | Milvus gRPC 端口 |
 | `MILVUS_DB_PATH` | 空 | 设置后改为 URI 连接并忽略 `MILVUS_HOST`/`MILVUS_PORT`；填本地文件路径即使用 milvus-lite（如 `./data/milvus-lite.db`） |
 | `COLLECTION_NAME` | `agent_rag` | `MilvusSettings.collection_name`，Gateway 的默认集合名 |
-| `EMBEDDING_PROVIDER` | `ollama` | Embedding 提供方：`ollama`（本地）或 `dashscope` |
-| `OLLAMA_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | 本地 ollama Embedding 模型（1024 维） |
-| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | 本地 ollama 服务地址 |
-| `EMBEDDING_MODEL` | `text-embedding-v1` | DashScope Embedding 模型（仅 provider=dashscope 时生效） |
-| `DASHSCOPE_API_KEY` | 空 | DashScope Embedding 认证；同时被生成适配器复用为 LLM Key |
-| `LLM_BASE_URL` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | OpenAI 兼容生成端点 |
-| `LLM_MODEL` | `qwen-plus` | 生成模型名 |
+| `EMBEDDING_PROVIDER` | `ollama` | Embedding 提供方；当前仅本地推理服务（`ollama`），其他值启动即报错 |
+| `OLLAMA_EMBEDDING_MODEL` | `qwen3-embedding:0.6b` | 本地推理服务中已拉取的 Embedding 模型名，可换成任意模型（换维度须重建集合） |
+| `OLLAMA_BASE_URL` | `http://127.0.0.1:11434` | 本地推理服务地址 |
+| `LLM_BASE_URL` | 空 | 任意 OpenAI-compatible 推理服务的 Base URL；`/query` 必填 |
+| `LLM_MODEL` | 空 | 生成模型名；`/query` 必填，按所接服务填写 |
+| `LLM_API_KEY` | 空 | 生成端凭据；本地不校验 Key 的服务可留空 |
 | `SIMILARITY_THRESHOLD` | `0.5` | 检索相似度阈值（`0`–`1`）；非法值记警告并回退默认，不阻断启动 |
 | `ABSTAIN_MIN_SCORE` | 空（关闭） | 检索层低分拒答的 top1 分数底线；留空表示不启用，无命中或 top1 低于底线时直接拒答、不调用生成模型 |
 | `FLASK_HOST` | 代码默认 `0.0.0.0`；`.env.example` 为 `127.0.0.1` | Flask 监听地址 |
@@ -61,7 +60,7 @@ MCP 相关变量（除 `LOG_LEVEL`）只影响 `python -m backend.mcp_server`，
 
 ### 3.1 默认：本地 ollama
 
-项目原始地基使用 DashScope，失败时回退到 HuggingFace 模型下载；在国内网络下两条路径都不可靠。**当前默认使用本地 ollama**，不需要外网、API Key 或 torch：
+项目原始地基依赖外部 Embedding API，失败时回退到在线模型下载；在国内网络下两条路径都不可靠。**当前默认使用本地推理服务**，不需要外网、API Key 或 torch：
 
 ```dotenv
 EMBEDDING_PROVIDER=ollama
@@ -70,8 +69,10 @@ OLLAMA_BASE_URL=http://127.0.0.1:11434
 MILVUS_HOST=127.0.0.1
 MILVUS_PORT=19530
 COLLECTION_NAME=agent_rag
-LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-LLM_MODEL=qwen-plus
+# 生成端按实际接入的推理服务填写；留空则 /query 不可用
+LLM_BASE_URL=
+LLM_MODEL=
+LLM_API_KEY=
 FLASK_HOST=127.0.0.1
 FLASK_PORT=5000
 FLASK_DEBUG=False
@@ -79,51 +80,36 @@ FLASK_DEBUG=False
 
 前提：ollama 服务已启动，且 `qwen3-embedding:0.6b` 已拉取（`ollama list` 可查）。应用启动时会执行一次 Embedding 验证；服务未启动或模型不存在会**明确报错并终止启动**（进程以非零码退出，stderr 打印「启动失败」与逐项排查提示），不再静默回退到外网模型，也不会以「服务已启动但接口全部 400」的假成功状态运行。
 
-### 3.1b 可选：DashScope
+### 3.2 生成端点（通用 OpenAI-compatible）
+
+生成适配器不绑定任何厂商：端点、模型名、凭据分别由 `LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY` 注入。凡是接受 Chat Completions 请求格式的服务（本地推理服务、自建网关、各类云端 API）都可以直接接入；换模型只改配置，不改代码。
 
 ```dotenv
-EMBEDDING_PROVIDER=dashscope
-EMBEDDING_MODEL=text-embedding-v1
-DASHSCOPE_API_KEY=sk-...
-```
+# 通用写法：按你实际接入的服务填写
+LLM_BASE_URL=http://<host>:<port>/v1
+LLM_MODEL=<model-name>
+LLM_API_KEY=<key-or-placeholder>
 
-未设置 Key 或验证失败时明确报错，不会回退。
-
-### 3.2 更换生成模型
-
-生成适配器只读取 `DASHSCOPE_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`。三者都是 OpenAI-compatible 配置，因此生成端天然支持 DashScope、本地 ollama 和任意 OpenAI-compatible 服务：
-
-```dotenv
-# DashScope（默认，需真实 Key）
-LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
-LLM_MODEL=qwen-plus
-DASHSCOPE_API_KEY=sk-...
-
-# 本地 ollama（无外网、无需真实 Key；本机已验证 qwen2.5:7b）
+# 本地推理服务示例（不校验 Key 的服务可留空）
 # LLM_BASE_URL=http://127.0.0.1:11434/v1
-# LLM_MODEL=qwen2.5:7b
-# DASHSCOPE_API_KEY=ollama   # 占位即可：ollama 不校验 Key，但 OpenAI 客户端要求非空
-
-# 其他 OpenAI-compatible 服务
-# LLM_BASE_URL=https://api.deepseek.com/v1
-# LLM_MODEL=deepseek-chat
-# DASHSCOPE_API_KEY=sk-...
+# LLM_MODEL=your-model-tag
+# LLM_API_KEY=
 ```
 
-**当前实现没有独立的 `LLM_API_KEY`**，所以即使换用其他生成服务，也必须把对应 Key 写进 `DASHSCOPE_API_KEY`；ollama 场景填任意非空占位值即可。Embedding 与生成是两个独立选择：`EMBEDDING_PROVIDER` 只管 Embedding，`LLM_*` 只管生成，可自由组合（例如本地 ollama embedding + DashScope 生成，或反过来）。
+**三项留空的后果**：`LLM_BASE_URL` 或 `LLM_MODEL` 为空时，`/query` 返回 `generation_failed`，服务端日志写明「请设置 LLM_BASE_URL 与 LLM_MODEL」，启动阶段也会打印一条 warning；`/search` 纯检索不依赖生成端，仍可正常使用。也就是说「只跑检索」与「跑完整问答」是两种明确的配置状态，不存在悄悄连到某个预设服务的中间态。
 
-**当前 DashScope Key 未配置时生成端不可用**：`/search` 纯检索仍可正常演示；`/query` 会返回 `generation_failed` 错误（`success: false` + HTTP 500），不再把错误文案当作答案。快速本地验证建议把 `LLM_*` 切到 ollama。
+Embedding 与生成是两个独立选择：`OLLAMA_EMBEDDING_MODEL` 只管向量化，`LLM_*` 只管答案生成，可自由组合。
 
 ### 3.3 维度约束
 
-- 本地 ollama 默认模型 `qwen3-embedding:0.6b` 输出 **1024 维**；DashScope `text-embedding-v1` 输出 1536 维。
+- 向量维度由 `OLLAMA_EMBEDDING_MODEL` 对应的模型决定（默认 `qwen3-embedding:0.6b` 为 1024 维）；换成别的模型前先确认其维度。
 - 换用不同 Embedding 模型/提供方后，维度会变化，**必须写入新集合或清空旧集合重建**，否则读写会因维度不匹配失败。
 - 项目不再有 HuggingFace 静默回退：其维度与主路径不同且依赖外网下载，已被本地 ollama 取代。
 
 ### 3.4 集合与向量维度
 
 - 新集合使用 COSINE 度量与 HNSW 索引（`M=16`、`efConstruction=200`）。
-- 集合维度由首次写入时的 Embedding 模型决定。更换 `EMBEDDING_MODEL` 后，必须写入新集合，或显式清空旧集合后重建。
+- 集合维度由首次写入时的 Embedding 模型决定。更换 `OLLAMA_EMBEDDING_MODEL` 后，必须写入新集合，或显式清空旧集合后重建。
 - `namespace` 在 Milvus 适配器中直接映射为集合名；集合不存在时检索返回空结果，而不是自动创建。
 - 同一集合重复上传没有去重或版本控制，同一文件多次上传会产生重复块。
 
@@ -184,8 +170,8 @@ MILVUS_INTEGRATION=1 python -m pytest -q tests/test_milvus_smoke.py
 |---|---|---|
 | `Connecting to Milvus` 后抛错 | 地址、端口、服务未启动或版本不兼容 | 用快速启动 §4 的连接脚本验证 |
 | `本地 ollama Embedding 不可用` | ollama 服务未启动或模型未拉取 | 确认 `ollama list` 含 `qwen3-embedding:0.6b`，或设置 `OLLAMA_EMBEDDING_MODEL` |
-| `DashScope Embedding 验证失败` | Key、模型名、额度或网络异常 | 修复 DashScope 配置；或改用默认 ollama |
-| `不支持的 EMBEDDING_PROVIDER` | 环境变量值拼写错误 | 只接受 `ollama` / `dashscope` |
+| `不支持的 EMBEDDING_PROVIDER` | 环境变量值拼写错误或填了外部服务名 | 当前只接受 `ollama`（本地推理服务） |
+| `/query` 返回 `generation_failed` | `LLM_BASE_URL` / `LLM_MODEL` 未配置，或推理服务不可达 | 按所接服务填好三项配置；纯检索可先用 `/search` |
 | 启动即退出并打印「启动失败」 | Embedding、Milvus 或 Provider 配置不可用，启动自检失败 | 按 stderr 的三条排查项逐项检查；这是设计行为，不提供「半可用」降级 |
 | 上传返回 400 且提示旧版格式 | `.doc` / `.xls` 不在白名单 | 另存为 `.docx` / `.xlsx` 后重新上传 |
 | 上传返回 500 | 文件损坏/加密/结构异常，或集合维度冲突 | 查看后端 stderr；DOCX/XLSX 解析依赖已随 `requirements.txt` 安装 |

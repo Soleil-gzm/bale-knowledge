@@ -1,6 +1,6 @@
 # 设计与实现漂移审查（2026-11-30）
 
-范围：`backend/`（生产链路）、`eval/`（评测侧）、`frontend/src/`、`docs/`。审查阶段为只读；同日完成的全部修复记录见下节（含低优先级口径收尾 ⑥，以及 2026-12-01 补记的 ⑦⑧⑨）。
+范围：`backend/`（生产链路）、`eval/`（评测侧）、`frontend/src/`、`docs/`。审查阶段为只读；全部修复记录见下节（含低优先级口径收尾 ⑥、2026-12-01 补记的 ⑦⑧⑨，以及 2026-12-02 的去品牌化 ⑩）。
 
 方法：分层依赖方向核对、模块引用扫描、端到端异常路径走查、文档声称与代码逐条对照、默认依赖实测。
 
@@ -90,6 +90,15 @@
 - 测试：约 10 个文件改造，清除全部 `__new__` hack 与类方法 monkeypatch；`FakeManager` 拆为 `FakeGateway`；`test_composition` 子进程断言改为检查 `backend.adapters.milvus` / `documents` / `config` 不被 Flask Adapter 间接加载；`test_logging_hygiene` 改用新模块名；新增 `tests/test_architecture_split.py` 5 项回归（配置集中、Gateway 可无网络构造、文档链独立、两链不共享实例、文档模块不加载 Milvus SDK）。全量测试 **236 → 241 passed, 1 skipped**。
 - 文档：README 目录树、architecture（原则 7 / 分层图 / 3.1 表 / 4.3 / 5.1 / 5.2 / 8.5 / 10）、configuration、development、code-audit 同步。
 - **边界**：不做 `CollectionGateway` 领域端口（方案 C）——`services/` 本就不接触 LangChain `Document`，多一层隔离收益很小；生产化能力仍按原计划后置。至此 ⑧ 记录的两条剩余技术债（manager 职责混合、旧门面未退场）全部闭环。
+
+**⑩ 去品牌化：删外部 Embedding 分支、生成端改为厂商无关（2026-12-02）**——按「代码不绑定任何厂商或模型品牌」的口径，清理 ⑨ 之后仍残留的两类品牌耦合：
+
+- **Embedding 侧**：删除外部 Embedding SDK 分支与 `dashscope==2.1.1` 依赖；`MilvusSettings` 去掉 `embedding_model` / `dashscope_api_key`，`embedding_provider` 保留但只接受本地推理服务。`create_services()` / `init_vector_system()` / `create_milvus_store()` 的同名参数一并删除，装配签名收窄到 3 个 Milvus 参数。
+- **生成侧（重点）**：原先一个 Key 变量同时服务 Embedding 与 LLM，改为中性的 `LLM_API_KEY`，与 `LLM_BASE_URL` / `LLM_MODEL` 一起收进 `MilvusSettings`；三者默认全空，`OpenAICompatibleGenerator` 改为构造时注入配置、不再自读环境变量，也不再硬编码任何厂商 URL 或模型名。端点或模型缺失时 `/query` fail-fast（日志写明缺哪项），`/search` 不受影响；启动阶段补一条 warning。
+- **评测侧**：`--rewrite-model` 与 `query_rewrite.DEFAULT_MODEL` 去掉写死的生成模型名，启用改写时必须显式指定；`Qwen3-Reranker` 作为实验对象与历史报告里的模型名保留（属实验事实，不是通用组件的品牌绑定）。
+- **配置 / 文档 / 语料**：`.env.example`、README、configuration、quickstart、architecture、eval README、golden set 一条语料全部同步；`code-audit` 只加状态注记、不改历史结论。
+- **验证**：新增 `tests/test_provider_neutrality.py`（源码不含品牌词、LLM 配置默认空、任意服务可注入、生成器不读 env、缺配置 fail-fast）；删 2 条外部 provider 专属用例，改造 4 处 `setenv`。全量测试 **241 → 249 passed, 1 skipped**。
+- **边界**：Embedding 仍保留本地推理服务的默认模型名 `qwen3-embedding:0.6b`（可用 `OLLAMA_EMBEDDING_MODEL` 换任意模型），它是评测基线与 1024 维约定的一部分，不是厂商绑定；`OpenAICompatibleGenerator` 中的 OpenAI 指接口格式与客户端 SDK，不是模型品牌。
 
 ## 高：Office 上传声称支持，默认安装下必定失败（已修复）
 
@@ -212,7 +221,7 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 | HTTP API 6 个端点 + Vue 单页对话界面 | 通，浏览器实测过 |
 | 只读 MCP server（1 个工具）+ harness 内置工具 | 双路径均实测 |
 | 评测框架：4 后端（词法 / 向量 / hybrid / +rerank）、拒答策略对比、阈值扫描 | 通，报告齐全 |
-| 测试 241 passed / 1 skipped | 通 |
+| 测试 249 passed / 1 skipped | 通 |
 
 半成品：
 
@@ -226,6 +235,6 @@ Milvus 连接异常通常带 host/port，本地库异常带绝对路径，这些
 1. ~~修两个高优先级漂移：Office 依赖与 `.doc` 白名单、启动 fail-fast~~ —— 已完成。
 2. ~~把 `/query` 的错误安全化推广到另外三个端点~~、~~删除 `document_loader.py`~~、~~确定 embedding 失败的 `error` 码归属~~ —— 均已完成（错误安全化补齐了 `get_database_info` 成功响应里的旁路泄漏；类别码按方案 A 包装 `store.add`）；~~剩余：`DEFAULT_TOP_K` 去重~~ —— 连同另外 4 项低优先级口径问题一并在修复记录 ⑥ 收尾。
 3. ~~查询改写实验（评测驱动）~~ —— 已完成。复核后基线在 0.50 下实为 4 条可回答漏召（其中 2 条口语化 paraphrase）；四组配置见 `eval/reports/query-rewrite.md`。LLM 在线改写救回 `p002`/`p008` 两条口语化问法但抬高整体分数、拒答失效；doc2query 是唯一净收益为正的方案，均未上移生产。
-4. ~~旧门面第二组合根~~ —— 已按方案 A 收尾（⑦），随后删除门面并清理 manager 零调用职责（⑧），最后按方案 A 把 manager 拆为配置 / Embedding / 文档 / 向量库四个组件（⑨）；审查发现的 10 项与补记 3 项全部闭环。
+4. ~~旧门面第二组合根~~ —— 已按方案 A 收尾（⑦），随后删除门面并清理 manager 零调用职责（⑧），最后按方案 A 把 manager 拆为配置 / Embedding / 文档 / 向量库四个组件（⑨）；审查发现的 10 项与补记 3 项全部闭环。其后另完成一次主动去品牌化清理（⑩，非审查发现项）：删外部 Embedding 分支、生成端改为厂商无关配置。
 5. 生产化（认证、异步、多租户）继续后置，除非要在面试里展示"能上线"的部分。
 

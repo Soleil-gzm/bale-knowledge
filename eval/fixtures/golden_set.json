@@ -234,7 +234,7 @@
       "chunk_id": "security-baseline-c3",
       "document_id": "doc-security",
       "source": "security-baseline.md",
-      "content": "密钥管理：DashScope Key 只放在 backend/.env，且该文件不进入版本库。日志与错误响应不得回显 Key、完整 URL 或上游堆栈。"
+      "content": "密钥管理：生成端凭据（LLM_API_KEY）只放在 backend/.env，且该文件不进入版本库。日志与错误响应不得回显 Key、完整 URL 或上游堆栈。"
     },
     {
       "chunk_id": "eval-guide-c1",

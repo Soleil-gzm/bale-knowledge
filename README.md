@@ -2,7 +2,7 @@
 
 Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检索问答项目。它支持文档上传、文本切分、向量化、相似度检索、带参考来源的生成回答，并提供可脱离 Web 框架使用的检索契约和应用服务。
 
-当前版本已完成地基修复（多集合并发隔离、块/文档级引用坐标、结构化 `filters` 等值过滤）、golden set 评测框架与本地 ollama 真实向量基线、默认本地 ollama Embedding（可选 DashScope）、生成失败的显式错误契约，以及与上游 Agent harness 的内置只读工具 + 只读 MCP server 双路径集成。近期补齐了一组健壮性细节：`top_k` 边界校验（默认值统一由 `backend/domain/constants.py` 提供）、`max_results` 截断口径明确（默认等于 `MAX_TOP_K`，默认配置下不额外截断，显式调小才生效）、入库失败显式化、阈值可配置、问题标签启发式分类、严格依据参考资料作答的提示词，以及五个 HTTP 端点统一的错误响应去敏（不回显上游异常细节）。评测集已从 14 块/20 条扩到 49 块/42 条，并完成四组对照实验：词法 + 向量 RRF 融合（扩容后可测 +0.074 召回，但拒答准确率下降，暂不上移生产）、检索层低分拒答策略（分数区间重叠导致无收益，默认关闭）、Qwen3-Reranker 交叉编码器重排（MRR/nDCG 各 +0.06，拒答只算边际改善，同样未上移生产）、查询改写（LLM 在线改写救回 2 条口语化漏召但抬高整体分数、拒答失效；doc2query 索引扩展 MRR +0.059 且拒答仅 -0.023，为唯一净收益为正的方案；四组配置均未上移生产）。项目仍采用同步文档入库和单路向量检索，适合本地开发、协议集成和小规模知识库实验。
+当前版本已完成地基修复（多集合并发隔离、块/文档级引用坐标、结构化 `filters` 等值过滤）、golden set 评测框架与本地 ollama 真实向量基线、默认本地推理服务 Embedding（模型名可换）、厂商无关的生成端点配置、生成失败的显式错误契约，以及与上游 Agent harness 的内置只读工具 + 只读 MCP server 双路径集成。近期补齐了一组健壮性细节：`top_k` 边界校验（默认值统一由 `backend/domain/constants.py` 提供）、`max_results` 截断口径明确（默认等于 `MAX_TOP_K`，默认配置下不额外截断，显式调小才生效）、入库失败显式化、阈值可配置、问题标签启发式分类、严格依据参考资料作答的提示词，以及五个 HTTP 端点统一的错误响应去敏（不回显上游异常细节）。评测集已从 14 块/20 条扩到 49 块/42 条，并完成四组对照实验：词法 + 向量 RRF 融合（扩容后可测 +0.074 召回，但拒答准确率下降，暂不上移生产）、检索层低分拒答策略（分数区间重叠导致无收益，默认关闭）、Qwen3-Reranker 交叉编码器重排（MRR/nDCG 各 +0.06，拒答只算边际改善，同样未上移生产）、查询改写（LLM 在线改写救回 2 条口语化漏召但抬高整体分数、拒答失效；doc2query 索引扩展 MRR +0.059 且拒答仅 -0.023，为唯一净收益为正的方案；四组配置均未上移生产）。项目仍采用同步文档入库和单路向量检索，适合本地开发、协议集成和小规模知识库实验。
 
 ## 文档
 
@@ -50,8 +50,8 @@ Bale Knowledge 是一个基于 Flask、Vue、LangChain 和 Milvus 的文档检�
 | 领域契约 | Python `dataclass`、`Protocol`、`asyncio` |
 | 文档与切分 | LangChain Community/Core、RecursiveCharacterTextSplitter |
 | 向量数据库 | Milvus，通过 `pymilvus==3.0.3` 和 `langchain-milvus==0.4.0` 访问 |
-| Embedding | 默认本地 ollama（qwen3-embedding:0.6b，1024 维）；可选 DashScope |
-| 生成模型 | OpenAI SDK 3.58.0，兼容 OpenAI-style Base URL |
+| Embedding | 默认本地推理服务（`qwen3-embedding:0.6b`，1024 维）；模型名可换，无外部 API 依赖 |
+| 生成模型 | OpenAI SDK 3.58.0，兼容任意 OpenAI-style Base URL；端点/模型/凭据全由配置注入，不绑定厂商 |
 | 协议集成 | MCP SDK 1.30.0（可选，`FastMCP`，stdio / streamable-http / sse） |
 | 前端 | Vue 3、Vite 7、Element Plus、Axios、Markdown-it |
 | Node | `^20.19.0 || >=22.12.0` |

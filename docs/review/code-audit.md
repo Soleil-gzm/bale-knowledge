@@ -4,6 +4,8 @@
 
 > 后续的专项审查见 [drift-audit-2026-11-30.md](drift-audit-2026-11-30.md)：分层依赖、策略落地缺口与文档一致性。
 
+> 状态更新（2026-12-02）：文中「可选 DashScope」「`EMBEDDING_PROVIDER` 二选一」等均为审查时状态；该外部 Embedding 分支及其 SDK 依赖已删除，生成端改为厂商无关的 `LLM_BASE_URL` / `LLM_MODEL` / `LLM_API_KEY` 三项配置且默认留空。历史结论保留不改，当前口径见漂移报告修复记录 ⑩。
+
 ## 1. 审查范围与方法
 
 - 审查对象：`backend/` 全部模块、`frontend/src/`、`tests/`、`docs/`、依赖与配置。
@@ -11,7 +13,7 @@
 - 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
   ```
   conda run -n multi-turn-task-agent python -m pytest -q
-  # 241 passed, 1 skipped（1 条 langchain-community 停用警告）
+  # 249 passed, 1 skipped（1 条 langchain-community 停用警告）
   ```
   `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
 - 范围约定：本项目定位为功能闭环、可展示的原型；认证、多租户、ACL、异步 Worker、对象存储、容器化与 CI 等生产化能力暂缓，因此 P2-1 / P2-5 / P2-8 不做。
