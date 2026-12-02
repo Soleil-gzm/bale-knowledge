@@ -120,6 +120,23 @@ def test_oracle_achieves_full_recall_and_refusal():
     assert "无失败用例" in render_markdown(result)
 
 
+def test_compare_helper_uses_ranking_not_threshold():
+    from eval.compare import _failures, _ranking
+
+    cases = [
+        GoldenCase("q1", "q", frozenset({"a"}), "factual"),
+        GoldenCase("q2", "none", frozenset(), "unanswerable"),
+    ]
+    result = evaluate(
+        _golden(cases),
+        lambda: OracleStore(cases),
+        thresholds=(0.0,),
+        backend_name="oracle",
+    )
+    assert _failures(result, 0.0) == set()
+    assert _ranking(result, 0.0, 5)["Recall@k"] == 1.0
+
+
 def test_ollama_milvus_backend_roundtrip(monkeypatch, tmp_path):
     """用假 embedding 验证 ollama+milvus-lite 的 add/search/clear 链路，不依赖服务。"""
 
