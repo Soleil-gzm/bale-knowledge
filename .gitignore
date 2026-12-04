@@ -44,3 +44,5 @@ logs/
 
 # Evaluation runtime artifacts (milvus-lite local database)
 eval/.milvus-db/
+
+bale-knowledge/demo-upload/
