@@ -75,7 +75,7 @@
           </span>
         </div>
         <div class="header-actions">
-          <el-button circle icon="Delete" @click="clearHistory" title="清空对话" />
+          <el-button circle icon="Delete" class="header-action-btn" @click="clearHistory" title="清空对话" />
         </div>
       </header>
 
@@ -318,13 +318,35 @@ const scrollToBottom = () => {
 }
 </script>
 
+<style>
+/* 覆盖全局 #app 的居中限宽与内边距，让侧栏贴到浏览器最左 */
+#app {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+</style>
+
 <style scoped>
 /* 全局布局 */
 .app-layout {
+  /* ===== 芭乐 Guava 主题色板（统一在此微调） ===== */
+  --guava-blush: #FDD7D0;     /* 浅粉：页眉/输入区背景 */
+  --peel-citron: #EAE7B4;     /* 淡黄绿：点缀 */
+  --flesh-sorbet: #F19E96;    /* 珊瑚粉：主按钮/用户气泡 */
+  --flesh-dk: #D97B6F;        /* 深珊瑚：按钮渐变/悬停 */
+  --guava-saga: #B2BA69;       /* 橄榄绿：助手/状态 */
+  --guava-saga-dk: #8A9347;   /* 深橄榄：文字级强调 */
+  --fruit-pulp: #F8ECD7;      /* 奶油：侧栏/助手气泡 */
+  --guava-mist: #F2F4E6;      /* 淡果绿：主聊天区/输入框/卡片白 */
+  --guava-mist-soft: #F7F8EE; /* 更浅的淡绿：卡片悬浮 */
+  --ink: #4A4A38;             /* 暖墨色：主文字 */
+  --ink-soft: #7A7A66;        /* 次级文字 */
+
   display: flex;
   height: 100vh;
   width: 100vw;
-  background-color: #f0f2f5;
+  background-color: #efe9df;
   font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
   overflow: hidden;
 }
@@ -332,11 +354,11 @@ const scrollToBottom = () => {
 /* 侧边栏样式 */
 .sidebar {
   width: 320px;
-  background: #1a1c23; /* 深色背景 */
-  color: #fff;
+  background: var(--fruit-pulp); /* 奶油底取代深色 */
+  color: var(--ink);
   display: flex;
   flex-direction: column;
-  box-shadow: 4px 0 15px rgba(0, 0, 0, 0.1);
+  box-shadow: 4px 0 15px rgba(60, 60, 30, 0.08);
   z-index: 10;
   transition: all 0.3s ease;
 }
@@ -346,7 +368,7 @@ const scrollToBottom = () => {
   display: flex;
   align-items: center;
   gap: 12px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  border-bottom: 1px solid rgba(178, 186, 105, 0.25);
 }
 
 .logo-icon {
@@ -358,7 +380,7 @@ const scrollToBottom = () => {
   font-weight: 600;
   margin: 0;
   letter-spacing: 1px;
-  background: linear-gradient(45deg, #409eff, #36cfc9);
+  background: linear-gradient(45deg, var(--flesh-sorbet), var(--guava-saga));
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
 }
@@ -371,7 +393,7 @@ const scrollToBottom = () => {
 
 .section-title {
   font-size: 12px;
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--guava-saga-dk);
   margin-bottom: 15px;
   text-transform: uppercase;
   letter-spacing: 1px;
@@ -383,31 +405,31 @@ const scrollToBottom = () => {
 
 /* 深度定制 Element Plus 上传组件 */
 :deep(.el-upload-dragger) {
-  background-color: rgba(255, 255, 255, 0.05) !important;
-  border: 1px dashed rgba(255, 255, 255, 0.2) !important;
+  background-color: rgba(255, 255, 255, 0.45) !important;
+  border: 1.5px dashed rgba(178, 186, 105, 0.5) !important;
   border-radius: 12px !important;
   transition: all 0.3s;
 }
 
 :deep(.el-upload-dragger:hover) {
-  border-color: #409eff !important;
-  background-color: rgba(255, 255, 255, 0.08) !important;
+  border-color: var(--flesh-sorbet) !important;
+  background-color: rgba(253, 215, 208, 0.35) !important;
 }
 
 .upload-icon {
   font-size: 40px;
-  color: rgba(255, 255, 255, 0.5);
+  color: var(--guava-saga-dk);
   margin-bottom: 10px;
 }
 
 .upload-text p {
-  color: rgba(255, 255, 255, 0.8);
+  color: var(--ink);
   margin: 0 0 5px 0;
   font-size: 14px;
 }
 
 .upload-text span {
-  color: rgba(255, 255, 255, 0.4);
+  color: var(--ink-soft);
   font-size: 12px;
 }
 
@@ -418,47 +440,68 @@ const scrollToBottom = () => {
 .form-group label {
   display: block;
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.7);
+  color: var(--ink-soft);
   margin-bottom: 8px;
 }
 
 :deep(.custom-input .el-input__wrapper) {
-  background-color: rgba(255, 255, 255, 0.05);
+  background-color: #fff;
   box-shadow: none;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(178, 186, 105, 0.4);
   border-radius: 8px;
 }
 
 :deep(.custom-input .el-input__inner) {
-  color: #fff;
+  color: var(--ink);
 }
 
 .action-btn {
   width: 100%;
   height: 44px;
   font-size: 15px;
-  border-radius: 8px;
+  border-radius: 10px;
   font-weight: 500;
-  box-shadow: 0 4px 12px rgba(64, 158, 255, 0.3);
+  border: none;
+  background: linear-gradient(135deg, var(--flesh-sorbet), var(--flesh-dk));
+  box-shadow: 0 4px 12px rgba(241, 158, 150, 0.4);
+}
+
+/* hover/active 覆盖 Element Plus 默认蓝色主题，改为橄榄绿 */
+.action-btn:hover,
+.action-btn:focus,
+.action-btn:active {
+  background: linear-gradient(135deg, var(--guava-saga), var(--guava-saga-dk)) !important;
+  border: none !important;
+  color: #fff !important;
+  box-shadow: 0 4px 12px rgba(138, 147, 71, 0.4) !important;
+}
+
+/* disabled/loading 态：保持珊瑚粉，覆盖 Element Plus 默认蓝 */
+.action-btn.is-disabled,
+.action-btn:disabled {
+  background: linear-gradient(135deg, var(--flesh-sorbet), var(--flesh-dk)) !important;
+  border: none !important;
+  color: #fff !important;
+  opacity: 0.7;
 }
 
 .success-tip {
   margin-top: 15px;
   padding: 10px;
-  background: rgba(103, 194, 58, 0.15);
+  background: rgba(178, 186, 105, 0.18);
   border-radius: 8px;
   display: flex;
   align-items: center;
   gap: 8px;
-  color: #67c23a;
+  color: var(--guava-saga-dk);
   font-size: 13px;
 }
 
 .sidebar-footer {
   padding: 20px;
   text-align: center;
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-  color: rgba(255, 255, 255, 0.3);
+  border-top: 1px solid rgba(178, 186, 105, 0.25);
+  color: var(--ink-soft);
   font-size: 12px;
 }
 
@@ -467,25 +510,25 @@ const scrollToBottom = () => {
   flex: 1;
   display: flex;
   flex-direction: column;
-  background: #f5f7fa;
+  background: var(--guava-mist);
   position: relative;
 }
 
 .chat-header {
   height: 70px;
-  background: #fff;
-  border-bottom: 1px solid #e4e7ed;
+  background: var(--guava-blush);
+  border-bottom: 1px solid rgba(178, 186, 105, 0.3);
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 0 30px;
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.02);
+  box-shadow: 0 2px 6px rgba(60, 60, 30, 0.04);
 }
 
 .header-info h2 {
   margin: 0 0 5px 0;
   font-size: 18px;
-  color: #303133;
+  color: var(--ink);
 }
 
 .status-badge {
@@ -493,8 +536,8 @@ const scrollToBottom = () => {
   align-items: center;
   gap: 6px;
   font-size: 12px;
-  color: #909399;
-  background: #f4f4f5;
+  color: var(--ink-soft);
+  background: rgba(255, 255, 255, 0.65);
   padding: 2px 8px;
   border-radius: 12px;
 }
@@ -502,8 +545,23 @@ const scrollToBottom = () => {
 .status-dot {
   width: 6px;
   height: 6px;
-  background: #67c23a;
+  background: var(--guava-saga-dk);
   border-radius: 50%;
+}
+
+/* 页眉右侧清空对话按钮：hover 变橄榄绿，覆盖 Element Plus 默认蓝 */
+.header-action-btn {
+  color: var(--guava-saga-dk);
+  border-color: rgba(178, 186, 105, 0.4);
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.header-action-btn:hover,
+.header-action-btn:focus,
+.header-action-btn:active {
+  background: var(--guava-saga) !important;
+  border-color: var(--guava-saga-dk) !important;
+  color: #fff !important;
 }
 
 .messages-container {
@@ -520,7 +578,7 @@ const scrollToBottom = () => {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  color: #909399;
+  color: var(--ink-soft);
 }
 
 .welcome-icon {
@@ -529,7 +587,7 @@ const scrollToBottom = () => {
 }
 
 .welcome-screen h3 {
-  color: #303133;
+  color: var(--ink);
   font-size: 24px;
   margin: 0 0 10px 0;
 }
@@ -546,10 +604,10 @@ const scrollToBottom = () => {
   align-items: center;
   gap: 10px;
   padding: 20px;
-  background: #fff;
+  background: var(--fruit-pulp);
   border-radius: 12px;
   width: 100px;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 4px 12px rgba(60, 60, 30, 0.06);
   transition: transform 0.3s;
 }
 
@@ -559,7 +617,7 @@ const scrollToBottom = () => {
 
 .feature-item .el-icon {
   font-size: 24px;
-  color: #409eff;
+  color: var(--guava-saga-dk);
 }
 
 /* 消息气泡 */
@@ -577,15 +635,15 @@ const scrollToBottom = () => {
 }
 
 .avatar .el-avatar {
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 2px 8px rgba(60, 60, 30, 0.12);
 }
 
 .avatar .assistant {
-  background: linear-gradient(135deg, #36cfc9, #409eff);
+  background: linear-gradient(135deg, var(--guava-saga), var(--guava-saga-dk));
 }
 
 .avatar .user {
-  background: linear-gradient(135deg, #667eea, #764ba2);
+  background: linear-gradient(135deg, var(--flesh-sorbet), var(--flesh-dk));
 }
 
 .message-content {
@@ -598,47 +656,46 @@ const scrollToBottom = () => {
   font-size: 15px;
   line-height: 1.7;
   position: relative;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+  box-shadow: 0 2px 8px rgba(60, 60, 30, 0.06);
 }
 
 .user .bubble {
-  background: #409eff;
-  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  background: linear-gradient(135deg, var(--flesh-sorbet) 0%, var(--flesh-dk) 100%);
   color: #fff;
   border-bottom-right-radius: 4px;
 }
 
 .assistant .bubble {
-  background: #fff;
-  color: #303133;
+  background: var(--fruit-pulp);
+  color: var(--ink);
   border-bottom-left-radius: 4px;
 }
 
 /* 引用源卡片 */
 .sources-card {
   margin-top: 10px;
-  background: #fff;
+  background: var(--guava-mist-soft);
   border-radius: 12px;
   overflow: hidden;
-  border: 1px solid #ebeef5;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.02);
+  border: 1px solid rgba(178, 186, 105, 0.35);
+  box-shadow: 0 2px 8px rgba(60, 60, 30, 0.04);
 }
 
 .sources-header {
   padding: 10px 15px;
-  background: #f9fafc;
+  background: var(--guava-blush);
   display: flex;
   align-items: center;
   gap: 8px;
   cursor: pointer;
   font-size: 13px;
   font-weight: 600;
-  color: #606266;
+  color: var(--ink);
   transition: background 0.2s;
 }
 
 .sources-header:hover {
-  background: #f0f2f5;
+  background: rgba(253, 215, 208, 0.6);
 }
 
 .sources-header .arrow {
@@ -657,7 +714,7 @@ const scrollToBottom = () => {
 .source-item {
   margin-top: 12px;
   padding-top: 12px;
-  border-top: 1px dashed #ebeef5;
+  border-top: 1px dashed rgba(178, 186, 105, 0.4);
 }
 
 .source-item:first-child {
@@ -672,7 +729,7 @@ const scrollToBottom = () => {
 }
 
 .source-meta .index {
-  color: #409eff;
+  color: var(--flesh-dk);
   font-weight: bold;
   white-space: nowrap;
 }
@@ -684,25 +741,24 @@ const scrollToBottom = () => {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #606266;
+  color: var(--ink-soft);
 }
 
 .source-meta .score {
-  color: #909399;
+  color: var(--ink-soft);
   white-space: nowrap;
 }
 
 .source-text {
   font-size: 13px;
-  color: #606266;
+  color: var(--ink-soft);
   line-height: 1.5;
 }
 
 /* 输入区域 */
 .input-wrapper {
   padding: 20px 30px 30px 30px;
-  background: #fff; /* 或保持透明，看设计 */
-  background: linear-gradient(to top, #f5f7fa 80%, rgba(245, 247, 250, 0) 100%);
+  background: linear-gradient(to top, var(--guava-blush) 80%, rgba(253, 215, 208, 0) 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -712,16 +768,16 @@ const scrollToBottom = () => {
   width: 100%;
   max-width: 800px;
   position: relative;
-  background: #fff;
+  background: var(--guava-mist-soft);
   border-radius: 24px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.08);
-  border: 1px solid #ebeef5;
+  box-shadow: 0 4px 20px rgba(60, 60, 30, 0.08);
+  border: 1px solid rgba(178, 186, 105, 0.35);
   transition: all 0.3s;
 }
 
 .input-box:focus-within {
-  box-shadow: 0 4px 24px rgba(64, 158, 255, 0.15);
-  border-color: #409eff;
+  box-shadow: 0 4px 24px rgba(241, 158, 150, 0.25);
+  border-color: var(--flesh-sorbet);
 }
 
 :deep(.chat-input .el-textarea__inner) {
@@ -739,12 +795,32 @@ const scrollToBottom = () => {
   bottom: 10px; /* 或 align with single line */
   width: 36px;
   height: 36px;
+  border: none;
+  background: linear-gradient(135deg, var(--flesh-sorbet), var(--flesh-dk));
+}
+
+/* 发送钮 hover 同样改为橄榄绿，覆盖 Element Plus 默认蓝 */
+.send-btn:hover,
+.send-btn:focus,
+.send-btn:active {
+  background: linear-gradient(135deg, var(--guava-saga), var(--guava-saga-dk)) !important;
+  border: none !important;
+  color: #fff !important;
+}
+
+/* 发送钮 disabled（空输入）态：保持珊瑚粉，覆盖 Element Plus 默认蓝 */
+.send-btn.is-disabled,
+.send-btn:disabled {
+  background: linear-gradient(135deg, var(--flesh-sorbet), var(--flesh-dk)) !important;
+  border: none !important;
+  color: #fff !important;
+  opacity: 0.6;
 }
 
 .input-footer {
   margin-top: 10px;
   font-size: 12px;
-  color: #909399;
+  color: var(--ink-soft);
 }
 
 /* 思考动画 */
@@ -757,7 +833,7 @@ const scrollToBottom = () => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background-color: #909399;
+  background-color: var(--guava-saga);
   margin: 0 3px;
   animation: jump 1.4s infinite ease-in-out;
 }
