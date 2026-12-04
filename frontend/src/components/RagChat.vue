@@ -445,10 +445,18 @@ const scrollToBottom = () => {
 }
 
 :deep(.custom-input .el-input__wrapper) {
-  background-color: #fff;
+  background-color: #FBF5E9;
   box-shadow: none;
   border: 1px solid rgba(178, 186, 105, 0.4);
   border-radius: 8px;
+  transition: border-color 0.2s;
+}
+
+/* 聚焦时边框改为橄榄绿，覆盖 Element Plus 默认蓝 */
+:deep(.custom-input .el-input__wrapper.is-focus),
+:deep(.custom-input .el-input__wrapper:focus) {
+  border-color: var(--guava-saga-dk) !important;
+  box-shadow: 0 0 0 2px rgba(178, 186, 105, 0.25) !important;
 }
 
 :deep(.custom-input .el-input__inner) {
