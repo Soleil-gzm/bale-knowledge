@@ -85,6 +85,28 @@ def test_document_processor_prefers_readable_source_name(monkeypatch):
     assert chunks[0].metadata["source"] == "guide.txt"
 
 
+def test_document_processor_drops_non_whitelisted_metadata_keys(monkeypatch):
+    """各格式加载器自带的杂散键不应写入向量库，否则会固化集合 schema、
+    导致后传的格式因字段缺失/多余而入库失败。白名单键（page/file_type）按位保留。"""
+    split = [Document(
+        page_content="chunk",
+        # row/line 来自 CSVLoader 等加载器，属杂散键；page 为 PDF 页码应保留。
+        metadata={"page": 3, "row": 2, "line": 5, "file_type": "docx"},
+    )]
+    _fake_pipeline(monkeypatch, [Document(page_content="loaded")], split)
+
+    chunks = LangChainDocumentProcessor().load_and_split("/tmp/report.docx")
+
+    metadata = chunks[0].metadata
+    assert metadata == {
+        "source": "/tmp/report.docx",
+        "document_id": document_id_for("/tmp/report.docx"),
+        "chunk_id": chunk_id_for(document_id_for("/tmp/report.docx"), 0),
+        "page": 3,
+        "file_type": "docx",
+    }
+
+
 def test_milvus_vector_store_converts_documents_and_delegates_operations():
     gateway = FakeGateway()
     gateway.search_results = [(

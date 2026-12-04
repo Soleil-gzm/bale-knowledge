@@ -26,6 +26,14 @@ logger = logging.getLogger(__name__)
 DEFAULT_CHUNK_SIZE = 500
 DEFAULT_CHUNK_OVERLAP = 50
 
+# 允许透传到向量库 metadata 的键白名单。
+# Milvus 集合的字段集合由「首次写入」固化：若各格式加载器自带的杂散键
+# （如 CSV 的 row、docx2txt 的冗余 source）直接写入，会随首传格式决定
+# schema，导致后续格式因字段缺失/多余而入库失败。这里只收敛为所有格式
+# 都一致存在的固定键，page（PDF 页码）与 file_type（Office 类型）按位
+# 保留、缺失即不写，避免污染集合 schema。
+METADATA_KEY_WHITELIST = ("source", "document_id", "chunk_id", "page", "file_type")
+
 
 def document_id_for(file_path: str) -> str:
     """由文件路径导出的稳定文档标识，同一路径重复入库保持一致。"""
@@ -120,9 +128,15 @@ class LangChainDocumentProcessor:
         source = source_name or file_path
         chunks = []
         for index, document in enumerate(split):
-            metadata = dict(document.metadata)
+            # 只保留白名单键，避免各加载器自带的杂散键写入后固化集合 schema、
+            # 造成后续格式入库失败。page / file_type 仅在原文档携带时写入。
+            metadata = {
+                key: document.metadata[key]
+                for key in METADATA_KEY_WHITELIST
+                if key in document.metadata
+            }
             metadata["source"] = source
-            metadata["document_id"] = metadata.get("document_id") or document_id
+            metadata["document_id"] = document_id
             metadata["chunk_id"] = chunk_id_for(document_id, index)
             chunks.append(Chunk(content=document.page_content, metadata=metadata))
         return chunks
