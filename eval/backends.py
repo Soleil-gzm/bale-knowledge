@@ -1,7 +1,8 @@
 """评测可插拔检索后端。
 
 都实现 backend.domain.ports.VectorStore，评测执行器无需关心差异：
-- LexicalVectorStore：离线、确定性 TF-IDF 余弦检索，历史 baseline，保留用于 A/B；
+- LexicalVectorStore：离线、确定性 TF-IDF 余弦检索，历史 baseline；自写 RRF 融合已下线，
+  本后端不再单独跑报告，仅在 `compare.py` 中作为 BM25 分词质量的对照项出现；
 - MilvusBM25Store：Milvus 原生 BM25 稀疏检索（评测实验，score 为引擎原始负分）；
 - OllamaMilvusStore：真实 Milvus 引擎（milvus-lite 本地库）+ 本地 ollama embedding；
 - MilvusHybridStore：dense + sparse 同集合，引擎内 RRFRanker 融合（评测实验）；
@@ -165,18 +166,55 @@ def _match_expression(chunk: Chunk, expression: str) -> bool:
     return True
 
 
-class MilvusBM25Store:
-    """Milvus 原生 BM25 稀疏检索后端。
+def _sparse_rows(chunks: list[Chunk]) -> list[dict[str, Any]]:
+    """BM25/hybrid 后端共用的行构造：chunk_id 映射回原块，row_id 允许伪问题多行。"""
+    return [
+        {
+            "id": str(chunk.metadata.get("row_id", chunk.metadata["chunk_id"])),
+            "content": chunk.content,
+            "chunk_id": str(chunk.metadata["chunk_id"]),
+            "document_id": str(chunk.metadata.get("document_id", "")),
+            "source": str(chunk.metadata.get("source", "")),
+        }
+        for chunk in chunks
+    ]
 
-    与自实现 TF-IDF 不同：分词由 Milvus 的 jieba analyzer 完成，倒排索引由
-    Milvus 维护，score 是引擎原始 distance（负值，越接近 0 越相关），不能用
-    TF-IDF 或 COSINE 的阈值口径解释。命中仍按 ``chunk_id`` 映射回原语料块，
-    doc2query 伪问题用 ``row_id`` 作唯一主键。
+
+def _hits_from_sparse_raw(raw: Any, namespace: str) -> list[SearchHit]:
+    """把 BM25/hybrid 的引擎原始结果统一映射为 SearchHit。"""
+    hits: list[SearchHit] = []
+    for item in raw[0]:
+        entity = item["entity"]
+        hits.append(
+            SearchHit(
+                content=entity["content"],
+                score=float(item["distance"]),
+                namespace=namespace,
+                metadata={
+                    "chunk_id": entity["chunk_id"],
+                    "document_id": entity["document_id"],
+                    "source": entity["source"],
+                },
+                source=entity["source"],
+                chunk_id=entity["chunk_id"],
+                document_id=entity["document_id"],
+            )
+        )
+    return hits
+
+
+class _MilvusSparseStoreBase:
+    """BM25 与 hybrid 共用的 milvus-lite 骨架。
+
+    只承载两者完全一致的部分：sparse 字段 + jieba BM25 analyzer + 倒排索引、
+    行构造、统计与删除。dense 一路（hybrid 独有）与 search 行为由子类实现，
+    避免「单路 vs 混合」的差异被强行抽象掉。
     """
 
-    name = "milvus-bm25"
+    #: 子类给出检索用的 anns_field 与 metric 参数。
+    name: str
 
-    def __init__(self, db_path: str = "eval/.milvus-db/bm25.db") -> None:
+    def __init__(self, db_path: str) -> None:
         from pymilvus import DataType, Function, FunctionType, MilvusClient
 
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -185,10 +223,8 @@ class MilvusBM25Store:
         self.Function = Function
         self.FunctionType = FunctionType
 
-    def _ensure_collection(self, namespace: str) -> None:
-        if self.client.has_collection(namespace):
-            return
-        schema = self.client.create_schema(auto_id=False, enable_dynamic_field=False)
+    def _add_sparse_schema(self, schema: Any, index: Any) -> None:
+        """子类在自己的 schema 上调用，追加 content/sparse/chunk_id 公共列。"""
         schema.add_field(
             field_name="id", datatype=self.DataType.VARCHAR, max_length=128, is_primary=True
         )
@@ -211,30 +247,50 @@ class MilvusBM25Store:
                 output_field_names=["sparse"],
             )
         )
-        index = self.client.prepare_index_params()
         index.add_index(
             field_name="sparse",
             index_type=BM25_INDEX_TYPE,
             metric_type=BM25_METRIC_TYPE,
             params={},
         )
+
+    def info(self, namespace: str) -> dict[str, Any]:
+        if not self.client.has_collection(namespace):
+            return {"namespace": namespace, "chunks": 0}
+        return {"namespace": namespace, "chunks": self.client.get_collection_stats(namespace)["row_count"]}
+
+    def clear(self, namespace: str) -> bool:
+        if self.client.has_collection(namespace):
+            self.client.drop_collection(namespace)
+        return True
+
+
+class MilvusBM25Store(_MilvusSparseStoreBase):
+    """Milvus 原生 BM25 稀疏检索后端。
+
+    分词由 Milvus 的 jieba analyzer 完成，倒排索引由 Milvus 维护，score 是引擎
+    原始 distance（负值，越接近 0 越相关），不能用 COSINE 的阈值口径解释。
+    命中仍按 ``chunk_id`` 映射回原语料块，doc2query 伪问题用 ``row_id`` 作主键。
+    """
+
+    name = "milvus-bm25"
+
+    def __init__(self, db_path: str = "eval/.milvus-db/bm25.db") -> None:
+        super().__init__(db_path)
+
+    def _ensure_collection(self, namespace: str) -> None:
+        if self.client.has_collection(namespace):
+            return
+        schema = self.client.create_schema(auto_id=False, enable_dynamic_field=False)
+        index = self.client.prepare_index_params()
+        self._add_sparse_schema(schema, index)
         self.client.create_collection(collection_name=namespace, schema=schema, index_params=index)
 
     def add(self, chunks: list[Chunk], *, namespace: str) -> None:
         if not chunks:
             return
         self._ensure_collection(namespace)
-        rows = [
-            {
-                "id": str(chunk.metadata.get("row_id", chunk.metadata["chunk_id"])),
-                "content": chunk.content,
-                "chunk_id": str(chunk.metadata["chunk_id"]),
-                "document_id": str(chunk.metadata.get("document_id", "")),
-                "source": str(chunk.metadata.get("source", "")),
-            }
-            for chunk in chunks
-        ]
-        self.client.insert(collection_name=namespace, data=rows)
+        self.client.insert(collection_name=namespace, data=_sparse_rows(chunks))
 
     def search(
         self,
@@ -255,35 +311,7 @@ class MilvusBM25Store:
             output_fields=["content", "chunk_id", "document_id", "source"],
             filter=filter_expression or None,
         )
-        hits: list[SearchHit] = []
-        for item in raw[0]:
-            entity = item["entity"]
-            hits.append(
-                SearchHit(
-                    content=entity["content"],
-                    score=float(item["distance"]),
-                    namespace=namespace,
-                    metadata={
-                        "chunk_id": entity["chunk_id"],
-                        "document_id": entity["document_id"],
-                        "source": entity["source"],
-                    },
-                    source=entity["source"],
-                    chunk_id=entity["chunk_id"],
-                    document_id=entity["document_id"],
-                )
-            )
-        return hits
-
-    def info(self, namespace: str) -> dict[str, Any]:
-        if not self.client.has_collection(namespace):
-            return {"namespace": namespace, "chunks": 0}
-        return {"namespace": namespace, "chunks": self.client.get_collection_stats(namespace)["row_count"]}
-
-    def clear(self, namespace: str) -> bool:
-        if self.client.has_collection(namespace):
-            self.client.drop_collection(namespace)
-        return True
+        return _hits_from_sparse_raw(raw, namespace)
 
 
 def create_milvus_store(
@@ -433,12 +461,13 @@ class OllamaMilvusStore:
         return True
 
 
-class MilvusHybridStore:
+class MilvusHybridStore(_MilvusSparseStoreBase):
     """同一 Milvus 集合内 dense + sparse 两路召回，引擎内 RRFRanker 融合。
 
     仅用于评测实验，未接生产组合根。``score`` 是引擎返回的原始 RRF 分
     （约 ``1/(k+rank)``，本地实测 0.01~0.03），不是相似度，阈值必须重扫。
     过滤由 Milvus 在两路请求里分别执行，不再需要评测侧的表达式求值替身。
+    复用基类的 sparse schema / 统计 / 删除，仅叠加 dense 一路与混合检索。
     """
 
     name = "milvus-hybrid-rrf"
@@ -451,22 +480,11 @@ class MilvusHybridStore:
         base_url: str = "http://127.0.0.1:11434",
         dimension: int | None = None,
     ) -> None:
-        from pymilvus import (
-            AnnSearchRequest,
-            DataType,
-            Function,
-            FunctionType,
-            MilvusClient,
-            RRFRanker,
-        )
+        from pymilvus import AnnSearchRequest, RRFRanker
 
-        Path(db_path).parent.mkdir(parents=True, exist_ok=True)
-        self.client = MilvusClient(db_path)
+        super().__init__(db_path)
         self.embeddings = OllamaEmbeddings(model=model, base_url=base_url)
         self.dimension = dimension
-        self.DataType = DataType
-        self.Function = Function
-        self.FunctionType = FunctionType
         self.AnnSearchRequest = AnnSearchRequest
         self.RRFRanker = RRFRanker
 
@@ -476,41 +494,15 @@ class MilvusHybridStore:
         if self.dimension is None:
             self.dimension = len(_embed(self.embeddings, ["dimension probe"])[0])
         schema = self.client.create_schema(auto_id=False, enable_dynamic_field=False)
-        schema.add_field(
-            field_name="id", datatype=self.DataType.VARCHAR, max_length=128, is_primary=True
-        )
+        # dense 一路是 hybrid 独有，先加向量列与索引，再复用基类的公共 sparse 列。
         schema.add_field(
             field_name="vector", datatype=self.DataType.FLOAT_VECTOR, dim=self.dimension
-        )
-        schema.add_field(
-            field_name="content",
-            datatype=self.DataType.VARCHAR,
-            max_length=65535,
-            enable_analyzer=True,
-            analyzer_params=dict(BM25_ANALYZER_PARAMS),
-        )
-        schema.add_field(field_name="sparse", datatype=self.DataType.SPARSE_FLOAT_VECTOR)
-        schema.add_field(field_name="chunk_id", datatype=self.DataType.VARCHAR, max_length=128)
-        schema.add_field(field_name="document_id", datatype=self.DataType.VARCHAR, max_length=128)
-        schema.add_field(field_name="source", datatype=self.DataType.VARCHAR, max_length=256)
-        schema.add_function(
-            self.Function(
-                name="bm25",
-                function_type=self.FunctionType.BM25,
-                input_field_names=["content"],
-                output_field_names=["sparse"],
-            )
         )
         index = self.client.prepare_index_params()
         index.add_index(
             field_name="vector", index_type="FLAT", metric_type=DENSE_METRIC_TYPE, params={}
         )
-        index.add_index(
-            field_name="sparse",
-            index_type=BM25_INDEX_TYPE,
-            metric_type=BM25_METRIC_TYPE,
-            params={},
-        )
+        self._add_sparse_schema(schema, index)
         self.client.create_collection(collection_name=namespace, schema=schema, index_params=index)
 
     def add(self, chunks: list[Chunk], *, namespace: str) -> None:
@@ -519,15 +511,8 @@ class MilvusHybridStore:
         self._ensure_collection(namespace)
         vectors = _embed(self.embeddings, [chunk.content for chunk in chunks])
         rows = [
-            {
-                "id": str(chunk.metadata.get("row_id", chunk.metadata["chunk_id"])),
-                "vector": vector,
-                "content": chunk.content,
-                "chunk_id": str(chunk.metadata["chunk_id"]),
-                "document_id": str(chunk.metadata.get("document_id", "")),
-                "source": str(chunk.metadata.get("source", "")),
-            }
-            for chunk, vector in zip(chunks, vectors)
+            {**row, "vector": vector}
+            for row, vector in zip(_sparse_rows(chunks), vectors)
         ]
         self.client.insert(collection_name=namespace, data=rows)
 
@@ -565,35 +550,7 @@ class MilvusHybridStore:
             limit=top_k,
             output_fields=["content", "chunk_id", "document_id", "source"],
         )
-        hits: list[SearchHit] = []
-        for item in raw[0]:
-            entity = item["entity"]
-            hits.append(
-                SearchHit(
-                    content=entity["content"],
-                    score=float(item["distance"]),
-                    namespace=namespace,
-                    metadata={
-                        "chunk_id": entity["chunk_id"],
-                        "document_id": entity["document_id"],
-                        "source": entity["source"],
-                    },
-                    source=entity["source"],
-                    chunk_id=entity["chunk_id"],
-                    document_id=entity["document_id"],
-                )
-            )
-        return hits
-
-    def info(self, namespace: str) -> dict[str, Any]:
-        if not self.client.has_collection(namespace):
-            return {"namespace": namespace, "chunks": 0}
-        return {"namespace": namespace, "chunks": self.client.get_collection_stats(namespace)["row_count"]}
-
-    def clear(self, namespace: str) -> bool:
-        if self.client.has_collection(namespace):
-            self.client.drop_collection(namespace)
-        return True
+        return _hits_from_sparse_raw(raw, namespace)
 
 
 class RerankVectorStore:
