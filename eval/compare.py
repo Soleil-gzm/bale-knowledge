@@ -10,17 +10,15 @@ import argparse
 from pathlib import Path
 from typing import Callable
 
-from .backends import LexicalVectorStore, MilvusBM25Store, MilvusHybridStore, OllamaMilvusStore
+from .backends import MilvusBM25Store, MilvusHybridStore, OllamaMilvusStore
 from .dataset import load_golden_set
 from .metrics import mean, ndcg_at_k, recall_at_k, reciprocal_rank
 from .runner import EvaluationResult, evaluate
 
-_BACKENDS = ("lexical", "bm25", "ollama", "hybrid", "hybrid-milvus")
+_BACKENDS = ("bm25", "ollama", "hybrid", "hybrid-milvus")
 
 
 def _factory(name: str, args: argparse.Namespace) -> Callable[[], object]:
-    if name == "lexical":
-        return LexicalVectorStore
     if name == "bm25":
         return lambda: MilvusBM25Store(args.bm25_db_path)
     if name == "ollama":
@@ -68,7 +66,7 @@ def _failures(result: EvaluationResult, threshold: float) -> set[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="对比两个评测后端的排序质量（不做阈值对比）")
-    parser.add_argument("--left", default="lexical", choices=_BACKENDS)
+    parser.add_argument("--left", default="bm25", choices=_BACKENDS)
     parser.add_argument("--right", default="bm25", choices=_BACKENDS)
     parser.add_argument("--left-threshold", type=float, default=0.0)
     parser.add_argument("--right-threshold", type=float, default=-1e9)
@@ -105,7 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     left_failures = _failures(left, args.left_threshold)
     right_failures = _failures(right, args.right_threshold)
 
-    names = {"lexical": "自实现 TF-IDF", "bm25": "Milvus 原生 BM25",
+    names = {"bm25": "Milvus 原生 BM25",
              "ollama": "单路向量", "hybrid": "引擎内 RRF 混合", "hybrid-milvus": "引擎内 RRF 混合"}
     lines = [
         "# 检索后端排序对照",

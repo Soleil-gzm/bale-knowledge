@@ -3,7 +3,6 @@
 import json
 
 from backend.domain.models import Chunk, SearchHit
-from eval.backends import LexicalVectorStore, tokenize
 from eval.dataset import GoldenCase, GoldenSet, load_golden_set
 from eval.metrics import ndcg_at_k, precision_at_k, recall_at_k, reciprocal_rank
 from eval.runner import evaluate, render_markdown
@@ -165,15 +164,3 @@ def test_ollama_milvus_backend_roundtrip(monkeypatch, tmp_path):
     assert all("chunk_id" in hit.metadata for hit in hits)
     assert store.clear("test") is True
     assert store.info("test")["chunks"] == 0
-
-
-def test_lexical_backend_is_deterministic_and_filters():
-    chunks = [Chunk(content="Milvus 查询节点内存溢出", metadata={"chunk_id": "a"})]
-    store = LexicalVectorStore()
-    store.add(chunks, namespace="test")
-    first = store.search("内存溢出", namespace="test", top_k=5)
-    second = store.search("内存溢出", namespace="test", top_k=5)
-    assert [hit.chunk_id for hit in first] == [hit.chunk_id for hit in second]
-    assert first[0].score > 0
-    assert store.search("内存溢出", namespace="test", top_k=5, filter_expression='chunk_id == "b"') == []
-    assert "milvus" in tokenize("Milvus 查询")

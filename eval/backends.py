@@ -1,8 +1,6 @@
 """评测可插拔检索后端。
 
 都实现 backend.domain.ports.VectorStore，评测执行器无需关心差异：
-- LexicalVectorStore：离线、确定性 TF-IDF 余弦检索，历史 baseline；自写 RRF 融合已下线，
-  本后端不再单独跑报告，仅在 `compare.py` 中作为 BM25 分词质量的对照项出现；
 - MilvusBM25Store：Milvus 原生 BM25 稀疏检索（评测实验，score 为引擎原始负分）；
 - OllamaMilvusStore：真实 Milvus 引擎（milvus-lite 本地库）+ 本地 ollama embedding；
 - MilvusHybridStore：dense + sparse 同集合，引擎内 RRFRanker 融合（评测实验）；
@@ -11,14 +9,13 @@
 词法侧的 analyzer / 索引 / 融合常量集中在
 ``backend.adapters.lexical_schema``；当前仅评测侧引用，未来生产上移
 BM25 / 混合检索时复用同一份配置，避免评测与线上各自实现一套分词。
+自实现 TF-IDF 词法 baseline 已删除（其「自写分词不如引擎分词」的结论已沉淀进
+``eval/reports/`` 历史报告，不再作为可运行后端保留）。
 """
 
 from __future__ import annotations
 
-import math
-import re
-from collections import Counter
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -34,136 +31,6 @@ from backend.adapters.ollama_embeddings import OllamaEmbeddings
 from backend.config import MilvusSettings
 from backend.domain.models import Chunk, SearchHit
 from backend.stores.vector import MilvusVectorStore
-
-_WORD = re.compile(r"[a-z0-9_]+")
-_HAN_RUN = re.compile(r"[\u4e00-\u9fff]+")
-
-
-def tokenize(text: str) -> list[str]:
-    """中英混排分词：英文/数字按词，中文按字符二元组，无外部依赖。"""
-    tokens = [match.group() for match in _WORD.finditer(text.lower())]
-    for run in _HAN_RUN.findall(text):
-        if len(run) > 1:
-            tokens.extend(run[i : i + 2] for i in range(len(run) - 1))
-        else:
-            tokens.append(run)
-    return tokens
-
-
-@dataclass
-class _Index:
-    docs: dict[str, Chunk] = field(default_factory=dict)
-    counts: dict[str, Counter] = field(default_factory=dict)
-    vectors: dict[str, dict[str, float]] = field(default_factory=dict)
-    norms: dict[str, float] = field(default_factory=dict)
-    df: Counter = field(default_factory=Counter)
-
-
-class LexicalVectorStore:
-    """确定性词法检索 baseline；分数为归一化余弦相似度，范围 [0, 1]。
-
-    注意：这是词法匹配，不具备语义泛化能力。它的指标只作为回归基线，
-    不能代表真实向量召回质量；接入 Milvus 后应重新跑同一份数据集对比。
-    """
-
-    name = "lexical-tfidf"
-
-    def __init__(self) -> None:
-        self._indexes: dict[str, _Index] = {}
-
-    def add(self, chunks: list[Chunk], *, namespace: str) -> None:
-        index = self._indexes.setdefault(namespace, _Index())
-        for chunk in chunks:
-            chunk_id = chunk.metadata.get("chunk_id")
-            if not chunk_id:
-                raise ValueError("评测语料的 chunk 必须带 chunk_id")
-            chunk_id = str(chunk_id)
-            if chunk_id in index.docs:
-                continue
-            counts = Counter(tokenize(chunk.content))
-            index.docs[chunk_id] = chunk
-            index.counts[chunk_id] = counts
-            index.df.update(counts.keys())
-
-        total = len(index.docs)
-        for chunk_id, counts in index.counts.items():
-            vector = {
-                term: freq * (math.log((1 + total) / (1 + index.df[term])) + 1)
-                for term, freq in counts.items()
-            }
-            index.vectors[chunk_id] = vector
-            index.norms[chunk_id] = math.sqrt(sum(value * value for value in vector.values())) or 1.0
-
-    def search(
-        self,
-        query: str,
-        *,
-        namespace: str,
-        top_k: int,
-        filter_expression: str | None = None,
-    ) -> list[SearchHit]:
-        index = self._indexes.get(namespace)
-        if not index or not index.docs:
-            return []
-
-        total = len(index.docs)
-        query_counts = Counter(tokenize(query))
-        query_vector = {
-            term: freq * (math.log((1 + total) / (1 + index.df.get(term, 0))) + 1)
-            for term, freq in query_counts.items()
-        }
-        query_norm = math.sqrt(sum(value * value for value in query_vector.values())) or 1.0
-
-        hits: list[SearchHit] = []
-        for chunk_id, vector in index.vectors.items():
-            dot = sum(weight * vector.get(term, 0.0) for term, weight in query_vector.items())
-            if dot == 0:
-                continue
-            if filter_expression and not _match_expression(index.docs[chunk_id], filter_expression):
-                continue
-            hits.append(
-                SearchHit(
-                    content=index.docs[chunk_id].content,
-                    score=dot / (query_norm * index.norms[chunk_id]),
-                    namespace=namespace,
-                    metadata=dict(index.docs[chunk_id].metadata),
-                    source=str(index.docs[chunk_id].metadata.get("source")),
-                    chunk_id=chunk_id,
-                    document_id=str(index.docs[chunk_id].metadata.get("document_id")),
-                )
-            )
-        hits.sort(key=lambda hit: hit.score, reverse=True)
-        return hits[:top_k]
-
-    def info(self, namespace: str) -> dict[str, Any]:
-        return {"namespace": namespace, "chunks": len(self._indexes.get(namespace, _Index()).docs)}
-
-    def clear(self, namespace: str) -> bool:
-        self._indexes.pop(namespace, None)
-        return True
-
-
-_LITERAL = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\s*==\s*(\"[^\"]*\"|true|false|-?\d+(?:\.\d+)?)$")
-
-
-def _match_expression(chunk: Chunk, expression: str) -> bool:
-    """求值 filters_to_expression 生成的等值 conjunction；仅用于评测替身。"""
-    for clause in expression.split(" and "):
-        match = _LITERAL.fullmatch(clause.strip())
-        if not match:
-            raise ValueError(f"评测后端不支持的过滤表达式: {clause!r}")
-        key, literal = match.groups()
-        if literal.startswith('"'):
-            expected: Any = literal[1:-1]
-        elif literal in ("true", "false"):
-            expected = literal == "true"
-        elif "." in literal:
-            expected = float(literal)
-        else:
-            expected = int(literal)
-        if chunk.metadata.get(key) != expected:
-            return False
-    return True
 
 
 def _sparse_rows(chunks: list[Chunk]) -> list[dict[str, Any]]:

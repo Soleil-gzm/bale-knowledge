@@ -14,7 +14,6 @@ from typing import Callable, Protocol
 
 from backend.domain.models import SearchHit
 from backend.services.retrieval import RetrievalService
-from .backends import LexicalVectorStore
 from .dataset import GoldenCase, GoldenSet, load_golden_set
 from .metrics import mean, ndcg_at_k, precision_at_k, recall_at_k, reciprocal_rank
 from .policies import PolicyCase, compare_policies
@@ -206,8 +205,6 @@ def render_markdown(
             "> 当前后端在召回后接了 Qwen3-Reranker 交叉编码器重排；`score` 是"
             "「能回答」概率，阈值口径与 COSINE 不可直接比较。"
         )
-    elif result.backend_name == "lexical-tfidf":
-        lines.append("> 当前后端为自实现 TF-IDF 词法 baseline，指标不代表真实向量召回质量。")
     elif result.backend_name == "milvus-bm25":
         lines.append(
             "> 当前后端为 Milvus 原生 BM25 稀疏检索；`score` 是引擎原始 distance，"
@@ -274,8 +271,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", default="eval/fixtures/golden_set.json")
     parser.add_argument(
         "--backend",
-        choices=("lexical", "bm25", "milvus", "ollama", "hybrid", "hybrid-milvus"),
-        default="lexical",
+        choices=("bm25", "milvus", "ollama", "hybrid", "hybrid-milvus"),
+        default="ollama",
     )
     parser.add_argument("--k", type=int, default=5)
     parser.add_argument("--candidate-k", type=int, default=20)
@@ -356,8 +353,12 @@ def main(argv: list[str] | None = None) -> int:
         )
         backend_name = MilvusHybridStore.name
     else:
-        factory = LexicalVectorStore
-        backend_name = LexicalVectorStore.name
+        from .backends import OllamaMilvusStore
+
+        factory = lambda: OllamaMilvusStore(
+            args.db_path, model=args.ollama_model, base_url=args.ollama_url
+        )
+        backend_name = "ollama-milvus-lite"
 
     rewrite_notes: tuple[str, ...] = ()
     if args.query_rewrite != "none":
