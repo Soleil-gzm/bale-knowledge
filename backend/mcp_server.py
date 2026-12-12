@@ -25,12 +25,8 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
+from backend.domain.constants import DEFAULT_TOP_K, MAX_TOP_K, MIN_TOP_K
 from backend.domain.models import SearchHit
-from backend.services.retrieval import (
-    DEFAULT_TOP_K,
-    MAX_TOP_K,
-    MIN_TOP_K,
-)
 
 logger = logging.getLogger(__name__)
 
