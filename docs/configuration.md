@@ -53,7 +53,7 @@ MCP 相关变量（除 `LOG_LEVEL`）只影响 `python -m backend.mcp_server`，
 
 注意两处容易误判的行为：
 
-- **上传接口的默认集合是字面量 `agent_rag`**，不是 `COLLECTION_NAME`。若修改了 `COLLECTION_NAME`，上传时仍应显式传 `collection_name`，否则内容会写入 `agent_rag`。
+- **上传接口的默认集合是字面量 `agent_rag`**，不是 `COLLECTION_NAME`。若修改了 `COLLECTION_NAME`，上传时仍应显式传 `collection_name`，否则内容会写入 `agent_rag`。注意：`COLLECTION_NAME` 的代码默认值恰好也是 `agent_rag`，所以这个坑只在你**主动改了** `COLLECTION_NAME` 之后才暴露——不改时两者行为一致，改了之后上传默认值不会跟着变。
 - **`FLASK_HOST` 未设置时回退到 `0.0.0.0`**（监听所有网卡）。本地开发建议在 `backend/.env` 中显式写 `127.0.0.1`。
 
 ## 3. Embedding 与生成模型

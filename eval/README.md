@@ -14,7 +14,7 @@
 | `dataset.py` | 数据加载与引用完整性校验 |
 | `metrics.py` | Recall@k / Precision@k / MRR / nDCG@k 纯函数 |
 | `policies.py` | 拒答策略对比（不拒答 / 仅阈值 / 阈值+低分底线），复用生产判定函数 |
-| `backends.py` | 可插拔检索后端：自实现 TF-IDF（历史 baseline）、Milvus 原生 BM25、milvus-lite + ollama、引擎内 RRF 混合、可选交叉编码器重排包装（均仅评测） |
+| `backends.py` | 可插拔检索后端：Milvus 原生 BM25、milvus-lite + ollama、引擎内 RRF 混合、可选交叉编码器重排包装（均仅评测；自实现 TF-IDF baseline 已删除） |
 | `compare.py` | 同集同 k 的排序指标对照：只比 Recall/MRR/nDCG 与失败用例，不比阈值和拒答率 |
 | `query_rewrite.py` | 查询改写实验后端：LLM 在线多查询改写、doc2query 离线伪问题扩索引（均仅评测，默认关闭） |
 | `../backend/adapters/qwen_reranker.py` | Qwen3-Reranker 适配器；仅在传 `--rerank-model` 时导入，默认不引入 torch 依赖 |
@@ -27,11 +27,8 @@
 需要 conda 环境 `multi-turn-task-agent`。
 
 ```bash
-# 离线词法 baseline：不需要 Milvus、不需要网络
-# 词法分数偏低，用细粒度阈值扫描才有区分度
-conda run -n multi-turn-task-agent python -m eval.runner \
-  --backend lexical --thresholds 0.0,0.1,0.2,0.3 \
-  --out eval/reports/lexical-baseline.md
+# 注：自实现 TF-IDF 离线 baseline 后端已删除，不再可运行。
+# 其历史报告（lexical-baseline.md 等）保留为实验沉淀，结论见文末。
 
 # 真实向量检索：milvus-lite 本地库 + 本地 ollama embedding（无需下载模型）
 # 要求 ollama 服务含 qwen3-embedding:0.6b，可用 --ollama-model 覆盖
@@ -57,10 +54,11 @@ conda run -n multi-turn-task-agent python -m eval.runner \
   --backend hybrid-milvus --thresholds=0,0.020,0.028,0.030,0.031,0.032,0.033 \
   --out eval/reports/hybrid-native-baseline.md
 
-# 排序对照（不比阈值）：自实现 TF-IDF vs 原生 BM25
+# 排序对照（不比阈值）：原生 BM25 vs milvus-lite 单路向量
+# （原「自实现 TF-IDF vs 原生 BM25」对照已随 TF-IDF 后端删除）
 conda run -n multi-turn-task-agent python -m eval.compare \
-  --left lexical --right bm25 --right-threshold=-1000000000 \
-  --out eval/reports/lexical-vs-bm25.md
+  --left bm25 --right ollama --right-threshold=0.5 \
+  --out eval/reports/bm25-vs-ollama.md
 
 # BM25 vs 引擎内 RRF 混合：量化 dense 一路带来的排序增益
 conda run -n multi-turn-task-agent python -m eval.compare \
@@ -78,11 +76,11 @@ conda run -n multi-turn-task-agent python -m eval.runner \
 # 查询改写实验（--rewrite-model 填本地推理服务中已拉取的模型名，无新增 pip 依赖）
 conda run -n multi-turn-task-agent python -m eval.runner \
   --backend ollama --query-rewrite llm --rewrite-model <model-tag> \
-  --db-path eval/.milvus-db/qr-llm.db --out data/qr-llm.md
+  --db-path eval/.milvus-db/qr-llm.db --out eval/reports/query-rewrite-llm.md
 
 conda run -n multi-turn-task-agent python -m eval.runner \
   --backend ollama --query-rewrite doc2query --rewrite-model <model-tag> \
-  --db-path eval/.milvus-db/qr-d2q.db --out data/qr-doc2query.md
+  --db-path eval/.milvus-db/qr-d2q.db --out eval/reports/query-rewrite-doc2query.md
 ```
 
 `--query-rewrite` 支持 `none`（默认）/ `llm` / `doc2query` / `both`：
@@ -115,7 +113,7 @@ ollama 没有 rerank 端点，也没有官方 reranker 模型，因此重排只�
 transformers，与 embedding 走 ollama 不冲突。`--device cuda` 可显式指定显卡，默认
 自动探测。
 
-`--backend hybrid` / `hybrid-milvus` 是同一个引擎内 RRF 混合后端，需要 ollama 服务与 `qwen3-embedding:0.6b`，与 `ollama` 后端前提相同；sparse 一路走 Milvus 原生 BM25 + jieba。旧的进程内 TF-IDF + 自写 RRF 融合已下线，对应报告（`hybrid-baseline.md` 等）保留为历史、不可与新报告按阈值对比。
+`--backend hybrid` / `hybrid-milvus` 是同一个引擎内 RRF 混合后端，需要 ollama 服务与 `qwen3-embedding:0.6b`，与 `ollama` 后端前提相同；sparse 一路走 Milvus 原生 BM25 + jieba。旧的进程内 TF-IDF + 自写 RRF 融合已删除（含 TF-IDF 后端本体），对应报告（`hybrid-baseline.md`、`lexical-baseline.md` 等）保留为历史、不可与新报告按阈值对比。
 
 `--backend bm25` 不需要 ollama，只用本地 Milvus Lite；中文分词用 `{"tokenizer": "jieba", "filter": ["lowercase"]}`。共享配置在 `backend/adapters/lexical_schema.py`，**当前仅评测侧引用**；生产组合根仍是单路 dense 检索，未接入 sparse 字段，未来上移混合检索时复用同一份配置。分数是引擎原始 BM25 distance（负值，越接近 0 越相关），与 TF-IDF/COSINE 的阈值口径不可混用。
 
@@ -123,7 +121,7 @@ transformers，与 embedding 走 ollama 不冲突。`--device cuda` 可显式指
 
 项目原始地基来自教程，依赖外部 Embedding API（需 API Key）并在失败时回退到在线模型下载（需从 `huggingface.co` 下载模型）。国内网络下这两条路径都不可靠。`ollama` 后端走本地服务与已拉取的模型（默认 `qwen3-embedding:0.6b`，1024 维），全程无外部网络、无 torch 依赖，默认评测路径不需要额外安装（只有重排实验例外）。若需容器化，ollama 服务按现有 harness 的 Docker 方式部署。
 
-常用参数：`--backend`（`lexical` / `bm25` / `ollama` / `milvus` / `hybrid` / `hybrid-milvus`）、`--bm25-db-path`、`--hybrid-db-path`、`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`（注意负数需用 `--thresholds=-40,...` 形式）、`--policy-threshold`（策略对比所用固定阈值，默认 0.5，BM25/RRF 需显式覆盖）、`--abstain-floors`（低分底线候选，留空则不输出策略对比）、`--rerank-model`（提供则启用重排，未传时读 `RERANK_MODEL_PATH`）、`--recall-k`（重排前候选数，默认 20）、`--rerank-batch-size`、`--device`、`--query-rewrite`（`none` / `llm` / `doc2query` / `both`）、`--rewrite-model`（启用改写时必填，按实际推理服务填写）、`--dataset`、`--out`。
+常用参数：`--backend`（`lexical` / `bm25` / `ollama` / `milvus` / `hybrid` / `hybrid-milvus`）、`--db-path`（ollama/hybrid 后端的 milvus-lite 本地库路径，默认 `eval/.milvus-db/eval.db`）、`--bm25-db-path`、`--hybrid-db-path`、`--ollama-model`（默认 `qwen3-embedding:0.6b`）、`--ollama-url`（默认 `http://127.0.0.1:11434`）、`--milvus-host` / `--milvus-port`（`--backend milvus` 网络版）、`--k`（评测位置，默认 5）、`--candidate-k`（候选数，默认 20）、`--thresholds`（注意负数需用 `--thresholds=-40,...` 形式）、`--policy-threshold`（策略对比所用固定阈值，默认 0.5，BM25/RRF 需显式覆盖）、`--abstain-floors`（低分底线候选，留空则不输出策略对比）、`--rerank-model`（提供则启用重排，未传时读 `RERANK_MODEL_PATH`）、`--recall-k`（重排前候选数，默认 20）、`--rerank-batch-size`、`--device`、`--query-rewrite`（`none` / `llm` / `doc2query` / `both`）、`--rewrite-model`（启用改写时必填，按实际推理服务填写）、`--dataset`、`--out`。
 
 ## 指标口径
 

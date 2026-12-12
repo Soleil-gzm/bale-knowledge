@@ -13,9 +13,10 @@
 - 测试基线（conda `multi-turn-task-agent`，Python 3.11.18）：
   ```
   conda run -n multi-turn-task-agent python -m pytest -q
-  # 249 passed, 1 skipped（1 条 langchain-community 停用警告）
+  # 本次审查时 249 passed, 1 skipped（1 条 langchain-community 停用警告）
   ```
   `1 skipped` 是需真实 Milvus 的 smoke test，须显式开启。
+  > 状态更新（2026-12-13）：后续删除旧门面与 manager 零调用职责（本报告修复记录 ⑧ 对应的测试迁移）后，全量测试当前为 **243 passed, 1 skipped**（-6 条门面/死方法专属用例，无覆盖损失，等价路径由服务层测试承接）。本文的 249 为审查当时快照，保留不改。
 - 范围约定：本项目定位为功能闭环、可展示的原型；认证、多租户、ACL、异步 Worker、对象存储、容器化与 CI 等生产化能力暂缓，因此 P2-1 / P2-5 / P2-8 不做。
 
 ## 1.1 修复状态（本次审查后）
