@@ -40,6 +40,16 @@ class MilvusSettings:
     chunk_size: int = 500
     chunk_overlap: int = 50
 
+    # doc2query 索引扩展：默认关闭，显式启用。
+    # 启用后入库时为每个块生成伪问题写入向量库；检索链路不变。
+    # 注意：评测显示启用后 COSINE 分数整体抬高，需同步重扫阈值（建议 0.60）。
+    doc2query_enabled: bool = False
+    doc2query_model: str = ""
+    doc2query_base_url: str = ""
+    doc2query_api_key: str = ""
+    doc2query_per_chunk: int = 4
+    doc2query_timeout: float = 90.0
+
     @classmethod
     def from_env(cls, **overrides: object) -> "MilvusSettings":
         """显式参数 > 环境变量 > 默认值。
@@ -58,6 +68,12 @@ class MilvusSettings:
 
         chunk_size = overrides.get("chunk_size")
         chunk_overlap = overrides.get("chunk_overlap")
+
+        def _bool(key: str, env_name: str, default: object) -> bool:
+            value = raw(key, env_name, default)
+            if isinstance(value, bool):
+                return value
+            return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
         return cls(
             milvus_host=str(raw("milvus_host", "MILVUS_HOST", "127.0.0.1")),
@@ -78,4 +94,16 @@ class MilvusSettings:
             llm_model=str(raw("llm_model", "LLM_MODEL", "")).strip(),
             chunk_size=500 if chunk_size is None else int(chunk_size),
             chunk_overlap=50 if chunk_overlap is None else int(chunk_overlap),
+            doc2query_enabled=_bool("doc2query_enabled", "DOC2QUERY_ENABLED", False),
+            doc2query_model=str(raw("doc2query_model", "DOC2QUERY_MODEL", "")),
+            doc2query_base_url=str(
+                raw("doc2query_base_url", "DOC2QUERY_BASE_URL", "")
+            ).strip(),
+            doc2query_api_key=str(raw("doc2query_api_key", "DOC2QUERY_API_KEY", "")),
+            doc2query_per_chunk=int(
+                raw("doc2query_per_chunk", "DOC2QUERY_PER_CHUNK", 4)
+            ),
+            doc2query_timeout=float(
+                raw("doc2query_timeout", "DOC2QUERY_TIMEOUT", 90.0)
+            ),
         )
