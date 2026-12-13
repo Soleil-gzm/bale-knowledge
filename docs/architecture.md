@@ -4,23 +4,30 @@
 
 后端采用**依赖方向单向的四层结构**（架构约束由 `tests/test_architecture_split.py` 守护）：
 
-```
-        ┌─────────────────────────────────────┐
-        │  adapters  (Flask / MCP / Milvus /  │
-        │             Ollama / OpenAI / Auth) │  ← 端口实现，只对外协议
-        └──────────────┬──────────────────────┘
-                       │ 实现 domain.ports
-        ┌──────────────▼──────────────────────┐
-        │  services  (Ingestion / Retrieval / │  ← 应用编排与业务规则
-        │  Generation / Collections / Worker)  │
-        └──────────────┬──────────────────────┘
-                       │ 依赖
-        ┌──────────────▼──────────────────────┐
-        │  domain  (models / ports / errors / │  ← 纯类型定义，不依赖外层
-        │  constants / abstention)            │
-        └─────────────────────────────────────┘
+```mermaid
+flowchart TB
+    subgraph Adapters["adapters（端口实现）"]
+        A1["Flask API<br/>MCP Server<br/>Auth"]
+        A2["Milvus Gateway<br/>Ollama Embedding<br/>OpenAI Generator"]
+    end
 
-        composition.py 是唯一组装点：外部依赖只在这里接线。
+    subgraph Services["services（应用编排与业务规则）"]
+        S1["Ingestion / Worker"]
+        S2["Retrieval"]
+        S3["Generation / Collections"]
+    end
+
+    subgraph Domain["domain（纯类型定义）"]
+        D1["models / ports"]
+        D2["errors / constants<br/>abstention"]
+    end
+
+    Comp["composition.py<br/>唯一组装点：外部依赖只在这里接线"]
+
+    Adapters -.->|实现 domain.ports| Services
+    Services -->|依赖| Domain
+    Comp -->|装配| Adapters
+    Comp -->|装配| Services
 ```
 
 **依赖规则**：
@@ -43,22 +50,17 @@
 
 ### 入库（异步）
 
-```
-upload_file ──► 格式校验 / 大小校验 ──► 临时落盘
-       │
-       ▼
-MetadataStore.create_task(status=pending) ──► 立即返回 task_id
-       │
-IngestionWorker（后台串行）
-       │
-       ▼
-LangChainDocumentProcessor  ── 加载 + 切分（chunk_size=500, overlap=50）
-       │
-       ▼
-Ollama Embedding 向量化 ──► MilvusVectorStore 写入（按 namespace 分集合）
-       │
-       ▼
-任务状态 pending → processing → completed(含 chunk_count) / failed
+```mermaid
+flowchart LR
+    U["upload_file"] --> V["格式 / 大小校验"]
+    V --> T["临时落盘"]
+    T --> M["MetadataStore.create_task<br/>status=pending"]
+    M --> R["立即返回 task_id"]
+
+    W["IngestionWorker<br/>（后台串行）"] --> P["LangChainDocumentProcessor<br/>加载 + 切分（500 / overlap 50）"]
+    P --> E["Ollama Embedding 向量化"]
+    E --> VS["MilvusVectorStore 写入<br/>（按 namespace 分集合）"]
+    VS --> ST["pending → processing<br/>→ completed(chunk_count) / failed"]
 ```
 
 - 上传层**不等待入库完成**，避免大文档阻塞 HTTP 请求；
@@ -67,16 +69,13 @@ Ollama Embedding 向量化 ──► MilvusVectorStore 写入（按 namespace �
 
 ### 检索
 
-```
-search / query
-   │
-   ▼
-RetrievalService.search_sync
-   │  1. 向量召回 top_candidate（Milvus COSINE）
-   │  2. 按 SIMILARITY_THRESHOLD 过滤弱相关块
-   │  3. 截取 top_k（1–20，默认 5）
-   ▼
-SearchHit[]（content / score / source / chunk_id / page / document_id）
+```mermaid
+flowchart TB
+    Q["search / query"] --> RS["RetrievalService.search_sync"]
+    RS --> R1["1. 向量召回 top_candidate<br/>（Milvus COSINE）"]
+    R1 --> R2["2. 按 SIMILARITY_THRESHOLD<br/>过滤弱相关块"]
+    R2 --> R3["3. 截取 top_k（1–20，默认 5）"]
+    R3 --> H["SearchHit[]<br/>content / score / source<br/>chunk_id / page / document_id"]
 ```
 
 - 阈值与 `top_k` 校验复用同一套常量（`domain.constants`），MCP 与 HTTP 口径一致；
@@ -85,16 +84,12 @@ SearchHit[]（content / score / source / chunk_id / page / document_id）
 
 ### 问答（生成）
 
-```
-GenerationService.answer
-   │
-   ├─ 召回为空 / 触发低分底线 ──► 返回固定拒答文案（不调用 LLM）
-   │
-   ▼
-OpenAICompatibleGenerator（任意 OpenAI 兼容端点）
-   │
-   ▼
-Answer(answer, question_type, sources[SearchHit…])
+```mermaid
+flowchart TB
+    G["GenerationService.answer"] --> C{"召回为空 /<br/>触发低分底线？"}
+    C -->|是| A["返回固定拒答文案<br/>（不调用 LLM）"]
+    C -->|否| LLM["OpenAICompatibleGenerator<br/>（任意 OpenAI 兼容端点）"]
+    LLM --> ANS["Answer(answer, question_type,<br/>sources[SearchHit…])"]
 ```
 
 - 生成失败归一化为 `generation_failed` 错误响应，不伪装成成功答案；
