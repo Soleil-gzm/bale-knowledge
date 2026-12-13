@@ -4,10 +4,13 @@ import logging
 import os
 from dataclasses import dataclass
 
+from .adapters.doc2query_store import PseudoQueryExpandingStore
 from .adapters.documents import LangChainDocumentProcessor
 from .adapters.milvus import MilvusGateway
 from .adapters.openai_generator import OpenAICompatibleGenerator
+from .adapters.pseudo_query import OllamaPseudoQueryGenerator
 from .config import MilvusSettings
+from .domain.ports import VectorStore
 from .services.collections import CollectionService
 from .services.generation import GenerationService
 from .services.ingestion import IngestionService
@@ -82,7 +85,36 @@ def create_services(
         chunk_overlap=settings.chunk_overlap,
     )
     gateway = MilvusGateway(settings)
-    store = MilvusVectorStore(gateway)
+    store: VectorStore = MilvusVectorStore(gateway)
+
+    # doc2query 可选包装：未启用时 store 不变，生产行为零变化。
+    # 启用时入库前为每个块生成伪问题写入向量库；检索链路不感知。
+    if settings.doc2query_enabled:
+        if not settings.doc2query_model:
+            raise ValueError(
+                "DOC2QUERY_ENABLED=true 但 DOC2QUERY_MODEL 未配置；"
+                "请指定用于生成伪问题的模型名。"
+            )
+        threshold = similarity_threshold_from_env()
+        if threshold < 0.55:
+            logger.warning(
+                "doc2query 已启用但相似度阈值 %.2f 低于 0.55——"
+                "评测显示 doc2query 会整体抬高 COSINE 分数，建议设为 0.60。",
+                threshold,
+            )
+        expander = OllamaPseudoQueryGenerator(
+            model=settings.doc2query_model,
+            base_url=settings.doc2query_base_url or settings.ollama_base_url,
+            timeout=settings.doc2query_timeout,
+            per_chunk=settings.doc2query_per_chunk,
+        )
+        store = PseudoQueryExpandingStore(store, expander)
+        logger.info(
+            "doc2query 已启用：每块最多生成 %d 条伪问题（模型 %s）",
+            settings.doc2query_per_chunk,
+            settings.doc2query_model,
+        )
+
     retrieval = RetrievalService(
         store,
         similarity_threshold=similarity_threshold_from_env(),
