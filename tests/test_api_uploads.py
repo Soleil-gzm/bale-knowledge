@@ -8,33 +8,21 @@ from flask import Flask
 from backend import api_integration
 
 
-class FakeIngestion:
+class FakeMetadata:
+    """测试替身：记录 create_task 调用，返回假任务。"""
+
     def __init__(self):
-        self.file_path = None
-        self.namespace = None
-        self.source_name = None
-        self.content = None
-        self.chunk_count = 1
+        self.created_tasks = []
 
-    def ingest_file(self, file_path, *, namespace, source_name=None):
-        self.file_path = file_path
-        self.namespace = namespace
-        self.source_name = source_name
-        self.content = Path(file_path).read_bytes()
-        return self.chunk_count
-
-
-class FakeCollections:
-    def info(self, namespace):
-        return {"collection_name": namespace, "document_count": 1}
+    def create_task(self, *, namespace, file_name):
+        task = SimpleNamespace(id="task-test-001", status="pending")
+        self.created_tasks.append((namespace, file_name))
+        return task
 
 
 @pytest.fixture
 def client_and_services(monkeypatch):
-    container = SimpleNamespace(
-        ingestion=FakeIngestion(),
-        collections=FakeCollections(),
-    )
+    container = SimpleNamespace(metadata=FakeMetadata())
     monkeypatch.setattr(api_integration, "services", container)
     app = Flask(__name__)
     app.register_blueprint(api_integration.vector_bp)
@@ -44,7 +32,8 @@ def client_and_services(monkeypatch):
 @pytest.mark.parametrize(
     "filename", ["notes.txt", "readme.md", "report.pdf", "spec.docx", "matrix.xlsx"]
 )
-def test_multipart_upload_uses_temporary_file(client_and_services, filename):
+def test_upload_creates_async_task(client_and_services, filename):
+    """异步上传：立即返回 task_id，不再等待入库。"""
     client, container = client_and_services
 
     response = client.post(
@@ -57,30 +46,15 @@ def test_multipart_upload_uses_temporary_file(client_and_services, filename):
     )
 
     assert response.status_code == 200
-    assert response.get_json() == {
-        "success": True,
-        "message": f"文件上传并处理成功: {filename}",
-        "database_info": {"collection_name": "docs", "document_count": 1},
-    }
-    assert container.ingestion.content == b"document content"
-    assert container.ingestion.namespace == "docs"
-    assert container.ingestion.source_name == filename
-    assert Path(container.ingestion.file_path).suffix == Path(filename).suffix
-    assert not Path(container.ingestion.file_path).exists()
-
-
-def test_upload_returns_error_when_no_chunks_are_written(client_and_services):
-    client, container = client_and_services
-    container.ingestion.chunk_count = 0
-
-    response = client.post(
-        "/api/vector/upload_file",
-        data={"file": (BytesIO(b""), "empty.txt")},
-        content_type="multipart/form-data",
-    )
-
-    assert response.status_code == 500
-    assert response.get_json() == {"success": False, "message": "文件处理失败"}
+    body = response.get_json()
+    assert body["success"] is True
+    assert body["task_id"] == "task-test-001"
+    assert body["status"] == "pending"
+    assert "文件已接收" in body["message"]
+    assert len(container.metadata.created_tasks) == 1
+    namespace, temp_path = container.metadata.created_tasks[0]
+    assert namespace == "docs"
+    assert Path(temp_path).name.endswith(Path(filename).name)
 
 
 def test_upload_rejects_unsupported_extension(client_and_services):
@@ -93,7 +67,7 @@ def test_upload_rejects_unsupported_extension(client_and_services):
     )
 
     assert response.status_code == 400
-    assert container.ingestion.file_path is None
+    assert container.metadata.created_tasks == []
 
 
 @pytest.mark.parametrize("filename", ["legacy.doc", "legacy.xls"])
@@ -108,7 +82,7 @@ def test_upload_rejects_legacy_binary_office_formats(client_and_services, filena
 
     assert response.status_code == 400
     assert filename[-3:] + "x" in response.get_json()["message"]
-    assert container.ingestion.file_path is None
+    assert container.metadata.created_tasks == []
 
 
 def test_upload_rejects_oversized_request(client_and_services, monkeypatch):
@@ -122,7 +96,7 @@ def test_upload_rejects_oversized_request(client_and_services, monkeypatch):
     )
 
     assert response.status_code == 413
-    assert container.ingestion.file_path is None
+    assert container.metadata.created_tasks == []
 
 
 def test_arbitrary_server_path_upload_is_not_available(client_and_services):
@@ -134,4 +108,4 @@ def test_arbitrary_server_path_upload_is_not_available(client_and_services):
     )
 
     assert response.status_code == 404
-    assert container.ingestion.file_path is None
+    assert container.metadata.created_tasks == []

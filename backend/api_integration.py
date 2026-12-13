@@ -113,7 +113,10 @@ def init_vector_system(
 
 @vector_bp.route('/upload_file', methods=['POST'])
 def upload_file():
-    """通过 multipart 上传文档，并在处理后清理临时文件。"""
+    """异步上传：校验后立即写临时文件 + 落任务，Worker 后台串行处理。
+
+    响应不再等待入库完成，而是返回 task_id；调用方轮询 /task/<id>。
+    """
 
     if not services:
         return jsonify({'success': False, 'message': '向量系统未初始化'}), 400
@@ -143,26 +146,88 @@ def upload_file():
     filename = f"{stem or 'document'}{suffix}"
 
     try:
-        with tempfile.TemporaryDirectory(prefix='bale_knowledge_') as upload_dir:
-            file_path = Path(upload_dir) / filename
-            file.save(file_path)
-            chunk_count = services.ingestion.ingest_file(
-                str(file_path),
-                namespace=collection_name,
-                source_name=filename,
-            )
-            if not chunk_count:
-                return jsonify({'success': False, 'message': '文件处理失败'}), 500
+        # 临时目录保留：Worker 读盘后自行清理。不再用 with 立即删除。
+        upload_dir = tempfile.mkdtemp(prefix='bale_knowledge_')
+        file_path = Path(upload_dir) / filename
+        file.save(file_path)
 
-            db_info = services.collections.info(collection_name)
+        task = services.metadata.create_task(
+            namespace=collection_name, file_name=str(file_path)
+        )
 
         return jsonify({
             'success': True,
-            'message': f'文件上传并处理成功: {filename}',
-            'database_info': db_info
+            'message': f'文件已接收，入库任务排队中: {filename}',
+            'task_id': task.id,
+            'status': task.status,
         })
     except Exception as exc:
         return failure_response(exc, context="文件入库")
+
+
+@vector_bp.route('/task/<task_id>', methods=['GET'])
+def get_task_status(task_id):
+    """查询入库任务状态：pending / processing / completed / failed。"""
+    if not services:
+        return jsonify({'success': False, 'message': '向量系统未初始化'}), 400
+
+    task = services.metadata.get_task(task_id)
+    if task is None:
+        return jsonify({'success': False, 'message': f'任务 {task_id} 不存在'}), 404
+
+    return jsonify({
+        'success': True,
+        'task_id': task.id,
+        'status': task.status,
+        'chunk_count': task.chunk_count,
+        'namespace': task.namespace,
+        'error': task.error,
+    })
+
+
+@vector_bp.route('/documents', methods=['GET'])
+def list_documents():
+    """列出指定命名空间下的文档档案。"""
+    if not services:
+        return jsonify({'success': False, 'message': '向量系统未初始化'}), 400
+
+    collection_name = request.args.get('collection_name')
+    if not collection_name:
+        return jsonify({'success': False, 'message': '请提供 collection_name 参数'}), 400
+
+    docs = services.metadata.list_documents(namespace=collection_name)
+    return jsonify({
+        'success': True,
+        'documents': [
+            {
+                'id': d.id,
+                'file_name': d.file_name,
+                'chunk_count': d.chunk_count,
+                'uploaded_at': d.uploaded_at,
+            }
+            for d in docs
+        ],
+    })
+
+
+@vector_bp.route('/documents/<doc_id>', methods=['DELETE'])
+def delete_document(doc_id):
+    """单文档删除：仅标记元数据为 deleted，向量由 Milvus 物理清理另行处理。
+
+    当前 MVP：Milvus 侧暂不按 document_id 精确删向量（需要 schema 支持），
+    这里只更新档案状态；集合级 clear 仍走 /clear_collection。
+    """
+    if not services:
+        return jsonify({'success': False, 'message': '向量系统未初始化'}), 400
+
+    deleted = services.metadata.mark_document_deleted(doc_id)
+    if not deleted:
+        return jsonify({'success': False, 'message': f'文档 {doc_id} 不存在或已删除'}), 404
+
+    return jsonify({
+        'success': True,
+        'message': f'文档 {doc_id} 已标记删除（向量物理清理待后续 Milvus schema 升级）',
+    })
 
 
 @vector_bp.route('/query', methods=['POST'])

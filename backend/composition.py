@@ -14,11 +14,13 @@ from .domain.ports import VectorStore
 from .services.collections import CollectionService
 from .services.generation import GenerationService
 from .services.ingestion import IngestionService
+from .services.ingestion_worker import IngestionWorker
 from .services.retrieval import (
     DEFAULT_MAX_RESULTS,
     DEFAULT_SIMILARITY_THRESHOLD,
     RetrievalService,
 )
+from .stores.documents import MetadataStore
 from .stores.vector import MilvusVectorStore
 
 logger = logging.getLogger(__name__)
@@ -62,6 +64,8 @@ class ServiceContainer:
     retrieval: RetrievalService
     generation: GenerationService
     collections: CollectionService
+    metadata: MetadataStore
+    worker: IngestionWorker
 
 
 def create_services(
@@ -120,8 +124,11 @@ def create_services(
         similarity_threshold=similarity_threshold_from_env(),
         max_results=DEFAULT_MAX_RESULTS,
     )
+    ingestion = IngestionService(processor, store)
+    metadata = MetadataStore()
+    worker = IngestionWorker(metadata=metadata, ingestion=ingestion)
     return ServiceContainer(
-        ingestion=IngestionService(processor, store),
+        ingestion=ingestion,
         retrieval=retrieval,
         generation=GenerationService(
             retrieval,
@@ -133,4 +140,6 @@ def create_services(
             abstain_min_score=abstain_min_score_from_env(),
         ),
         collections=CollectionService(store),
+        metadata=metadata,
+        worker=worker,
     )

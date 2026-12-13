@@ -156,29 +156,17 @@ def test_invalid_request_body_returns_400_json(make_client, path, kwargs):
     assert fake.calls == []
 
 
-def test_upload_write_failure_returns_ingestion_failed(monkeypatch):
-    """真实入库链路：store.add 抛原始异常时，HTTP 层应返回 ingestion_failed。
+def test_upload_returns_task_id_without_waiting_for_ingestion(monkeypatch):
+    """异步上传契约：HTTP 响应只负责任务入队，入库错误不再返回到调用方。"""
 
-    与 test_unexpected_error_is_normalized_on_every_endpoint 的区别：后者把异常
-    注入在 ingest_file 本身（模拟服务层未预期异常），这里走真实 IngestionService
-    + 失败的 VectorStore，覆盖 Embedding / Milvus 写入失败的归类路径。
-    """
-
-    class FakeProcessor:
-        def load_and_split(self, file_path, *, source_name=None):
-            return [Chunk("content")]
-
-    class FailingStore:
-        def add(self, chunks, *, namespace):
-            raise RuntimeError(SECRET)
+    class FakeMetadata:
+        def create_task(self, *, namespace, file_name):
+            return SimpleNamespace(id="task-async-001", status="pending")
 
     monkeypatch.setattr(
         api_integration,
         "services",
-        SimpleNamespace(
-            ingestion=IngestionService(FakeProcessor(), FailingStore()),
-            collections=FakeServices(),
-        ),
+        SimpleNamespace(metadata=FakeMetadata()),
     )
     app = Flask(__name__)
     app.register_blueprint(api_integration.vector_bp)
@@ -189,13 +177,11 @@ def test_upload_write_failure_returns_ingestion_failed(monkeypatch):
         content_type="multipart/form-data",
     )
 
-    assert response.status_code == 500
-    assert response.get_json() == {
-        "success": False,
-        "error": IngestionError.code,
-        "message": IngestionError.public_message,
-    }
-    assert SECRET not in response.get_data(as_text=True)
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["success"] is True
+    assert body["task_id"] == "task-async-001"
+    assert body["status"] == "pending"
 
 
 def test_collection_stats_error_uses_safe_message(monkeypatch):

@@ -226,15 +226,17 @@ def test_split_documents_raises_instead_of_returning_original():
         documents_module.split_documents(original, BrokenSplitter())
 
 
-def test_upload_maps_ingestion_error_to_coded_response(monkeypatch):
-    class FailingIngestion:
-        def ingest_file(self, file_path, *, namespace, source_name=None):
-            raise IngestionError(cause=RuntimeError("secret-detail"))
+def test_upload_creates_task_when_metadata_present(monkeypatch):
+    """异步上传：入库错误不再出现在 HTTP 响应中，而是 Worker 记录到 task.error。"""
+
+    class FakeMetadata:
+        def create_task(self, *, namespace, file_name):
+            return SimpleNamespace(id="task-001", status="pending")
 
     monkeypatch.setattr(
         api_integration,
         "services",
-        SimpleNamespace(ingestion=FailingIngestion(), collections=SimpleNamespace()),
+        SimpleNamespace(metadata=FakeMetadata()),
     )
     app = Flask(__name__)
     app.register_blueprint(api_integration.vector_bp)
@@ -245,11 +247,11 @@ def test_upload_maps_ingestion_error_to_coded_response(monkeypatch):
         content_type="multipart/form-data",
     )
 
-    assert response.status_code == 500
+    assert response.status_code == 200
     body = response.get_json()
-    assert body["success"] is False
-    assert body["error"] == "ingestion_failed"
-    assert "secret-detail" not in str(body)
+    assert body["success"] is True
+    assert body["task_id"] == "task-001"
+    assert body["status"] == "pending"
 
 
 # --- P2-7: 阈值可配 -------------------------------------------------------
