@@ -46,3 +46,16 @@ class AnswerGenerator(Protocol):
     def generate(self, question: str, context: str) -> str:
         """根据问题和检索上下文生成答案；失败时抛领域异常而非返回错误文案。"""
         ...
+
+
+class PseudoQueryExpander(Protocol):
+    """为每个文档块生成「用户会怎么问」的伪问题。
+
+    doc2query 索引侧扩展：伪问题作为额外 Chunk 写入向量库，命中后
+    通过共享 chunk_id 映射回原块。在线检索零额外调用，用于缓解
+    「换个说法就漏召」的词汇鸿沟。未启用时调用方应直接透传原 chunks。
+    """
+
+    def expand(self, chunks: list[Chunk]) -> list[Chunk]:
+        """返回展开后的 Chunk 列表（原块 + 伪问题块）。"""
+        ...
