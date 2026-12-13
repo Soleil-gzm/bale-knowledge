@@ -15,10 +15,13 @@
 from __future__ import annotations
 
 import json
-import re
 import urllib.request
 from typing import Any, Sequence
 
+from backend.adapters.pseudo_query import (
+    PSEUDO_QUERY_FLAG,
+    OllamaPseudoQueryGenerator,
+)
 from backend.domain.models import Chunk, SearchHit
 
 # 改写用的生成模型不预设品牌：启用实验时必须由 --rewrite-model 显式指定。
@@ -94,41 +97,6 @@ class OllamaQueryRewriter:
         return self._cache[query]
 
 
-class OllamaPseudoQueryGenerator:
-    """逐要点 doc2query：为每块生成覆盖全部要点的口语化问题。"""
-
-    def __init__(
-        self,
-        *,
-        model: str = DEFAULT_MODEL,
-        base_url: str = DEFAULT_BASE_URL,
-        timeout: float = 90.0,
-        per_chunk: int = 4,
-    ) -> None:
-        self.model = model
-        self.base_url = base_url
-        self.timeout = timeout
-        self.per_chunk = per_chunk
-        self._cache: dict[str, tuple[str, ...]] = {}
-
-    def generate(self, content: str) -> tuple[str, ...]:
-        if content not in self._cache:
-            prompt = (
-                "以下是知识库中的一个文档块，它通常包含多个独立要点：\n"
-                f"{content}\n\n"
-                "请针对这段内容里的**每一个要点**各写 1 条用户可能会提出的口语化问题，"
-                "必须覆盖全部要点，不要只挑最显眼的一两个。要求：\n"
-                "1. 用日常提问的措辞，不要照抄原文的术语，可以换一种说法。\n"
-                "2. 一条问题对应一个要点；原文有几句就写几条。\n"
-                "3. 每条一行，不要编号、不要解释、不要引号。\n\n输出："
-            )
-            self._cache[content] = _lines(
-                _chat(prompt, model=self.model, base_url=self.base_url, timeout=self.timeout, num_predict=160),
-                self.per_chunk,
-            )
-        return self._cache[content]
-
-
 def _merge_max_score(rankings: Sequence[Sequence[SearchHit]], top_k: int) -> list[SearchHit]:
     """多路召回按 chunk_id 合并，保留最高分的那条 hit（score 仍是 COSINE）。"""
     best: dict[str, SearchHit] = {}
@@ -181,7 +149,11 @@ class QueryRewriteStore:
 
 
 class PseudoQueryStore:
-    """doc2query 索引侧扩展：伪问题作为额外文档，命中映射回原 chunk_id。"""
+    """doc2query 索引侧扩展：伪问题作为额外文档，命中映射回原 chunk_id。
+
+    展开逻辑复用生产侧 OllamaPseudoQueryGenerator.expand()，避免评测与
+    生产两份实现造成口径漂移。
+    """
 
     def __init__(self, base: Any, generator: Any, *, per_chunk: int = 4) -> None:
         self.base = base
@@ -190,26 +162,7 @@ class PseudoQueryStore:
         self.name = f"{getattr(base, 'name', 'unknown')}+doc2query"
 
     def add(self, chunks: list[Chunk], *, namespace: str) -> None:
-        expanded: list[Chunk] = []
-        for chunk in chunks:
-            expanded.append(chunk)
-            metadata = dict(chunk.metadata)
-            chunk_id = str(metadata.get("chunk_id", ""))
-            for index, question in enumerate(
-                self.generator.generate(chunk.content)[: self.per_chunk]
-            ):
-                expanded.append(
-                    Chunk(
-                        content=question,
-                        metadata={
-                            **metadata,
-                            # 唯一主键：同一原块的多条伪问题不能互相覆盖；
-                            # chunk_id 保持原值，命中后自然映射回原块。
-                            "row_id": f"{chunk_id}::pq{index}",
-                            "pseudo_query": True,
-                        },
-                    )
-                )
+        expanded = self.generator.expand(chunks)
         self.base.add(expanded, namespace=namespace)
 
     def search(

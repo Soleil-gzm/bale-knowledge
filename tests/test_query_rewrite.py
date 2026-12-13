@@ -36,6 +36,8 @@ class FakeRewriter:
 
 
 class FakeGenerator:
+    """测试替身：同时提供 generate() 与 expand()，与生产 adapter 接口对齐。"""
+
     def __init__(self, questions):
         self.questions = tuple(questions)
         self.calls = []
@@ -43,6 +45,22 @@ class FakeGenerator:
     def generate(self, content):
         self.calls.append(content)
         return self.questions
+
+    def expand(self, chunks):
+        expanded = []
+        for chunk in chunks:
+            expanded.append(chunk)
+            self.calls.append(chunk.content)
+            metadata = dict(chunk.metadata)
+            chunk_id = str(metadata.get("chunk_id", ""))
+            for index, question in enumerate(self.questions):
+                expanded.append(
+                    Chunk(
+                        content=question,
+                        metadata={**metadata, "row_id": f"{chunk_id}::pq{index}", "pseudo_query": True},
+                    )
+                )
+        return expanded
 
 
 def hit(chunk_id, score):
@@ -139,17 +157,22 @@ def test_pseudo_query_store_deduplicates_by_chunk_id():
     assert hits[0].score == 0.82
 
 
-def test_pseudo_query_generator_is_cached_by_content(monkeypatch):
+def test_pseudo_query_generator_calls_backend_per_chunk(monkeypatch):
+    """生产版展开器无进程内缓存（评测复用场景已下线）；每次 generate 都调用。"""
+    from backend.adapters import pseudo_query as pq
+
     calls = []
 
     def fake_chat(prompt, **kwargs):
         calls.append(prompt)
         return "问题一\n问题二\n问题三"
 
-    monkeypatch.setattr(qr, "_chat", fake_chat)
-    generator = qr.OllamaPseudoQueryGenerator(per_chunk=2)
+    monkeypatch.setattr(pq, "_chat", fake_chat)
+    generator = qr.OllamaPseudoQueryGenerator(
+        model="test-model", base_url="http://127.0.0.1:11434", per_chunk=2
+    )
 
     assert generator.generate("正文") == ("问题一", "问题二")
     assert generator.generate("正文") == ("问题一", "问题二")
-    assert len(calls) == 1
+    assert len(calls) == 2
     assert "正文" in calls[0]
