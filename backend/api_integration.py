@@ -11,6 +11,7 @@ from dotenv import load_dotenv
 from flask import Blueprint, jsonify, request
 from werkzeug.utils import secure_filename
 
+from .adapters.auth import require_api_key
 from .domain.errors import KnowledgeError
 from .services.retrieval import DEFAULT_TOP_K, validate_top_k
 
@@ -112,6 +113,7 @@ def init_vector_system(
 
 
 @vector_bp.route('/upload_file', methods=['POST'])
+@require_api_key
 def upload_file():
     """异步上传：校验后立即写临时文件 + 落任务，Worker 后台串行处理。
 
@@ -211,6 +213,7 @@ def list_documents():
 
 
 @vector_bp.route('/documents/<doc_id>', methods=['DELETE'])
+@require_api_key
 def delete_document(doc_id):
     """单文档删除：仅标记元数据为 deleted，向量由 Milvus 物理清理另行处理。
 
@@ -343,6 +346,7 @@ def get_collection_info():
 
 
 @vector_bp.route('/clear_collection', methods=['POST'])
+@require_api_key
 def clear_collection():
     """删除指定集合（含数据与索引配置）；下次上传会按当前 schema 重建。"""
 
